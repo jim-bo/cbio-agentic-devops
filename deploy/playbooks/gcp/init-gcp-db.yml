@@ -1,0 +1,35 @@
+---
+# WIP: Initialize Cloud SQL from the storage VM.
+- name: Initialize Private Cloud SQL with Seed Data
+  hosts: storage_vm
+  gather_facts: false
+  vars_files:
+    - "../inventory/gcp.yml"
+    - "../group_vars/all.yml"
+  vars:
+    cloud_sql_ip: "{{ cloud_sql_private_ip | default('CLOUD_SQL_IP_NOT_SET') }}"
+    db_user: "{{ db_mysql_username | default('cbio_user') }}"
+    db_password: "{{ db_mysql_password | default('') }}"
+
+  tasks:
+    # ---------------------------------------------------------------------------
+    # 1. Prepare Seed Data on VM
+    # ---------------------------------------------------------------------------
+    - name: Download CGDS and Seed SQL files to the VM
+      ansible.builtin.shell: >
+        curl -L -o /tmp/cgds.sql {{ seed_cgds_url }} &&
+        curl -L -o /tmp/seed.sql.gz {{ seed_sql_url }}
+      changed_when: true
+
+    # ---------------------------------------------------------------------------
+    # 2. Load into Private Cloud SQL via Docker
+    # ---------------------------------------------------------------------------
+    - name: Create Database Schema (cgds.sql)
+      ansible.builtin.shell: >
+        docker run --rm -v /tmp:/tmp mysql:8.0 bash -c "mysql -h {{ cloud_sql_ip }} -u {{ db_user }} -p{{ db_password }} cbioportal < /tmp/cgds.sql"
+      no_log: true
+
+    - name: Load Seed Data (seed.sql.gz)
+      ansible.builtin.shell: >
+        docker run --rm -v /tmp:/tmp mysql:8.0 bash -c "zcat /tmp/seed.sql.gz | mysql -h {{ cloud_sql_ip }} -u {{ db_user }} -p{{ db_password }} cbioportal"
+      no_log: true

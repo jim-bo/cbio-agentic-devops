@@ -1,0 +1,122 @@
+---
+# Test the Genome Nexus overlay services are healthy and responding correctly.
+# Run with: ansible-playbook playbooks/test-genome-nexus.yml
+#
+# Uses docker exec to curl services from inside the container network —
+# no host port exposure required.
+#
+# Checks:
+#   - All containers are running
+#   - Genome Nexus annotates a known BRCA1 variant (GRCh37)
+#   - VEP consequence annotation is present (confirms local VEP is working)
+#   - Annotation includes transcript consequences (confirms gn-mongo is seeded)
+
+- name: Test Genome Nexus overlay
+  hosts: all
+  vars:
+    compose_project_dir: "{{ project_root | default(playbook_dir + '/../../') }}"
+    command_timeout: 120
+    gn_compose_cmd: "docker compose -f genome-nexus.yml"
+    # BRCA1 intronic insertion — known variant used in GN healthcheck
+    test_variant: "17:g.41242962_41242963insGA"
+
+  tasks:
+
+    # -------------------------------------------------------------------------
+    # Bring up the stack
+    # -------------------------------------------------------------------------
+    - name: Start Genome Nexus overlay
+      ansible.builtin.shell: "{{ gn_compose_cmd }} up -d"
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    - name: Wait for Genome Nexus to be healthy
+      ansible.builtin.shell: |
+        status=$(docker inspect genome-nexus --format '{{ "{{" }}.State.Health.Status{{ "}}" }}' 2>/dev/null)
+        test "$status" = "healthy"
+      register: gn_health
+      until: gn_health.rc == 0
+      retries: 30
+      delay: 15
+      changed_when: false
+
+    # -------------------------------------------------------------------------
+    # Container health
+    # -------------------------------------------------------------------------
+    - name: Get Genome Nexus container statuses
+      ansible.builtin.shell: "{{ gn_compose_cmd }} ps"
+      args:
+        chdir: "{{ compose_project_dir }}"
+      register: gn_ps
+      changed_when: false
+
+    - name: Show container statuses
+      ansible.builtin.debug:
+        msg: "{{ gn_ps.stdout_lines }}"
+
+    # -------------------------------------------------------------------------
+    # Genome Nexus annotation API
+    # -------------------------------------------------------------------------
+    - name: Test Genome Nexus - annotate BRCA1 variant
+      ansible.builtin.shell: >
+        docker exec genome-nexus curl -sf
+        "http://localhost:8888/annotation/{{ test_variant }}"
+      register: gn_annotation_raw
+      changed_when: false
+
+    - name: Parse annotation result
+      ansible.builtin.set_fact:
+        gn_annotation: "{{ gn_annotation_raw.stdout | from_json }}"
+
+    - name: Fail if annotation has no transcript consequences
+      ansible.builtin.fail:
+        msg: >
+          Genome Nexus returned annotation but no transcript_consequences.
+          VEP or gn-mongo may not be working correctly.
+      when: >
+        gn_annotation.transcript_consequences is not defined or
+        gn_annotation.transcript_consequences | length == 0
+
+    - name: Show annotation summary
+      ansible.builtin.debug:
+        msg:
+          - "Variant: {{ gn_annotation.variant }}"
+          - "Assembly: {{ gn_annotation.assembly_name | default('unknown') }}"
+          - "Transcript consequences: {{ gn_annotation.transcript_consequences | length }}"
+          - "Most severe consequence: {{ gn_annotation.most_severe_consequence | default('unknown') }}"
+
+    # -------------------------------------------------------------------------
+    # Confirm local VEP service is up
+    #
+    # gn-vep exposes /vep/human/region/{region}/{allele} (region format only).
+    # genome-nexus uses vep.static=true so cached gn-mongo data is served for
+    # known variants; live VEP is only called for novel variants.
+    # We verify the service is running via its actuator health endpoint.
+    # -------------------------------------------------------------------------
+    - name: Test local VEP - health check
+      ansible.builtin.shell: >
+        docker exec gn-vep curl -sf http://localhost:8080/actuator/health
+      register: vep_health_raw
+      changed_when: false
+
+    - name: Parse VEP health status
+      ansible.builtin.set_fact:
+        vep_status: "{{ (vep_health_raw.stdout | from_json).status }}"
+
+    - name: Fail if VEP is not UP
+      ansible.builtin.fail:
+        msg: "gn-vep health status: {{ vep_status }}"
+      when: vep_status != "UP"
+
+    # -------------------------------------------------------------------------
+    # Summary
+    # -------------------------------------------------------------------------
+    - name: All Genome Nexus overlay tests passed
+      ansible.builtin.debug:
+        msg:
+          - "✓ Genome Nexus: annotated {{ test_variant }}"
+          - "✓ Transcript consequences: {{ gn_annotation.transcript_consequences | length }}"
+          - "✓ Most severe consequence: {{ gn_annotation.most_severe_consequence | default('unknown') }}"
+          - "✓ Local VEP: {{ vep_status }}"

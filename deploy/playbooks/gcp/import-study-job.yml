@@ -1,0 +1,51 @@
+---
+# WIP: Import a study via Cloud Run job.
+- name: Run cBioPortal Study Import Job
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - "../inventory/gcp.yml"
+    - "../group_vars/all.yml"
+  vars:
+    study_id: "" # Passed via -e study_id=...
+    data_bucket: "cbioportal-data-{{ gcp_project_id }}"
+    cloud_sql_ip: "{{ cloud_sql_private_ip | default('CLOUD_SQL_IP_NOT_SET') }}"
+    db_user: "{{ db_mysql_username | default('cbio_user') }}"
+    db_password: "{{ db_mysql_password | default('') }}"
+    cbioportal_url: "{{ cbioportal_cloud_run_url | default('CBIOPORTAL_URL_NOT_SET') }}"
+
+  tasks:
+    - name: Validate study_id is provided
+      ansible.builtin.fail:
+        msg: "study_id is required. Usage: -e study_id=msk_chord_2024"
+      when: study_id == ""
+
+    - name: Deploy and Execute Cloud Run Import Job
+      ansible.builtin.shell: >
+        gcloud beta run jobs deploy cbioportal-importer
+        --image={{ cbioportal_image }}
+        --vpc-connector={{ vpc_access_connector_name }}
+        --region={{ gcp_region }}
+        --project={{ gcp_project_id }}
+        --memory=8Gi
+        --cpu=4
+        --task-timeout=3600
+        --add-volume=name=study-data,type=cloud-storage,bucket={{ data_bucket }}
+        --add-volume-mount=volume=study-data,mount-path=/studies
+        --command="python3"
+        --args="/usr/local/bin/metaImport.py,-u,{{ cbioportal_url }},-s,/studies/{{ study_id }}/,-o"
+        --set-env-vars="SPRING_PROFILES_ACTIVE=web,spring_datasource_url=jdbc:mysql://{{ cloud_sql_ip }}:3306/cbioportal?useSSL=false,spring_datasource_username={{ db_user }},spring_datasource_password={{ db_password }},spring_datasource_driver_class_name=com.mysql.cj.jdbc.Driver,PORTAL_HOME=/cbioportal-webapp,JAVA_OPTS=-Dspring.datasource.url=jdbc:mysql://{{ cloud_sql_ip }}:3306/cbioportal?useSSL=false -Dspring.datasource.username={{ db_user }} -Dspring.datasource.password={{ db_password }} -Dspring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver"
+      no_log: true
+      register: job_deploy
+
+    - name: Execute the Job
+      ansible.builtin.shell: >
+        gcloud run jobs execute cbioportal-importer
+        --region={{ gcp_region }}
+        --project={{ gcp_project_id }}
+        --wait
+      register: job_exec
+
+    - name: Show Job Result
+      ansible.builtin.debug:
+        msg: "{{ job_exec.stdout }}"

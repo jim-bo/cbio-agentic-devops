@@ -1,0 +1,111 @@
+---
+# Provision all required data files: seed DB, oncotree data, gene panels, and
+# optional institutional files (Keycloak config, TLS certs).
+# Usage: ansible-playbook playbooks/provision-data.yml
+- name: Provision required data files
+  hosts: all
+  tasks:
+
+    # -----------------------------------------------------------------------
+    # NOTE: Genome Nexus VEP data is NOT provisioned here.
+    # The gn-vep service uses the genomenexus/homo-sapiens-core-112-37 Docker
+    # image (pre-built Ensembl MySQL DB, ~10 GB). Docker pulls it automatically
+    # on first `docker compose up` if not present — no manual step needed.
+    # No file-based VEP cache is required.
+    # -----------------------------------------------------------------------
+
+    # -----------------------------------------------------------------------
+    # MySQL seed data
+    # cgds.sql is extracted from the cBioPortal Docker image.
+    # seed.sql.gz is downloaded from cBioPortal datahub.
+    # data/init.sh handles both, skipping files that already exist.
+    # -----------------------------------------------------------------------
+    - name: Download seed data files (idempotent)
+      ansible.builtin.shell: bash data/init.sh
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    # -----------------------------------------------------------------------
+    # Oncotree data — fetch from public oncotree.info API (idempotent)
+    # -----------------------------------------------------------------------
+    - name: Check if oncotree data is already populated
+      ansible.builtin.find:
+        paths: "{{ compose_project_dir }}/data/oncotree"
+        patterns: "*.json"
+      register: existing_oncotree
+
+    - name: Fetch oncotree data from public API
+      ansible.builtin.shell: bash scripts/update-oncotree.sh
+      args:
+        chdir: "{{ compose_project_dir }}"
+      when: existing_oncotree.files | length == 0
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    # -----------------------------------------------------------------------
+    # Gene panels — fetch from public cBioPortal API (idempotent)
+    # -----------------------------------------------------------------------
+    - name: Check if gene-panels directory is already populated
+      ansible.builtin.find:
+        paths: "{{ compose_project_dir }}/data/gene-panels"
+        patterns: "*.txt"
+      register: existing_panels
+
+    - name: Fetch gene panels for msk_chord_2024 from public API
+      ansible.builtin.shell: >
+        uv run scripts/fetch-gene-panels.py --all-for-study msk_chord_2024
+      args:
+        chdir: "{{ compose_project_dir }}"
+      when: existing_panels.files | length == 0
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    # -----------------------------------------------------------------------
+    # Keycloak realm config (institutional - no public fallback)
+    # -----------------------------------------------------------------------
+    - name: Ensure keycloak config directory exists
+      ansible.builtin.file:
+        path: "{{ compose_project_dir }}/config/keycloak"
+        state: directory
+        mode: "0755"
+      when: local_keycloak_config_dir != ""
+
+    - name: Rsync Keycloak config from local source
+      ansible.builtin.shell: >
+        rsync -avz --progress
+        {{ local_keycloak_config_dir }}/
+        {{ compose_project_dir }}/config/keycloak/
+      when: local_keycloak_config_dir != ""
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    - name: Warn if Keycloak config source not configured
+      ansible.builtin.debug:
+        msg: "WARNING: local_keycloak_config_dir is not set. Skipping Keycloak config. Set it in group_vars or pass -e local_keycloak_config_dir=..."
+      when: local_keycloak_config_dir == ""
+
+    # -----------------------------------------------------------------------
+    # TLS certificates (institutional - no public fallback)
+    # -----------------------------------------------------------------------
+    - name: Ensure certs directory exists
+      ansible.builtin.file:
+        path: "{{ compose_project_dir }}/nginx/certs"
+        state: directory
+        mode: "0700"
+      when: local_tls_certs_dir != ""
+
+    - name: Rsync TLS certs from local source
+      ansible.builtin.shell: >
+        rsync -avz
+        {{ local_tls_certs_dir }}/
+        {{ compose_project_dir }}/nginx/certs/
+      when: local_tls_certs_dir != ""
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    - name: Warn if TLS certs source not configured
+      ansible.builtin.debug:
+        msg: "WARNING: local_tls_certs_dir is not set. Skipping TLS certs. Set it in group_vars or pass -e local_tls_certs_dir=..."
+      when: local_tls_certs_dir == ""

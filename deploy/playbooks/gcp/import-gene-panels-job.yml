@@ -1,0 +1,53 @@
+---
+# WIP: Import gene panels via Cloud Run job.
+# Currently imports a hardcoded list of panels — should be parameterized.
+- name: Run cBioPortal Gene Panel Import Job
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - "../inventory/gcp.yml"
+    - "../group_vars/all.yml"
+  vars:
+    data_bucket: "cbioportal-data-{{ gcp_project_id }}"
+    cloud_sql_ip: "{{ cloud_sql_private_ip | default('CLOUD_SQL_IP_NOT_SET') }}"
+    db_user: "{{ db_mysql_username | default('cbio_user') }}"
+    db_password: "{{ db_mysql_password | default('') }}"
+    # Gene panels to import — override with -e gene_panels='["IMPACT468","IMPACT410"]'
+    gene_panels:
+      - IMPACT468
+      - IMPACT410
+      - IMPACT341
+    # Common Java args for the import command
+    _java_args: "-Xmx1524M,-Dspring.profiles.active=dbcp,-Dspring.datasource.url=jdbc:mysql://{{ cloud_sql_ip }}:3306/cbioportal?useSSL=false,-Dspring.datasource.username={{ db_user }},-Dspring.datasource.password={{ db_password }},-Dspring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver,-DPORTAL_HOME=/cbioportal-webapp,-cp,/core/core-1.0.16.jar:/cbioportal-webapp/lib/*,org.mskcc.cbio.portal.scripts.ImportGenePanel"
+
+  tasks:
+    - name: Deploy gene panel import job
+      ansible.builtin.shell: >
+        gcloud beta run jobs deploy cbioportal-panel-importer
+        --image={{ cbioportal_image }}
+        --vpc-connector={{ vpc_access_connector_name }}
+        --region={{ gcp_region }}
+        --project={{ gcp_project_id }}
+        --memory=4Gi
+        --cpu=2
+        --task-timeout=600
+        --add-volume=name=study-data,type=cloud-storage,bucket={{ data_bucket }}
+        --add-volume-mount=volume=study-data,mount-path=/data
+        --command="java"
+        --args="{{ _java_args }},--data,/data/gene-panels/gene_panel_{{ gene_panels[0] }}.txt"
+      no_log: true
+      register: job_deploy
+
+    - name: Import gene panel
+      ansible.builtin.shell: |
+        {% if not loop.first %}
+        gcloud run jobs update cbioportal-panel-importer \
+          --args='{{ _java_args }},--data,/data/gene-panels/gene_panel_{{ item }}.txt' \
+          --region={{ gcp_region }} --project={{ gcp_project_id }}
+        {% endif %}
+        gcloud run jobs execute cbioportal-panel-importer \
+          --region={{ gcp_region }} --project={{ gcp_project_id }} --wait
+      loop: "{{ gene_panels }}"
+      loop_control:
+        label: "{{ item }}"
+      no_log: true

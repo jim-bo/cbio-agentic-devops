@@ -1,0 +1,172 @@
+services:
+
+  # ---------------------------------------------------------------------------
+  # OncoKB - oncogene/tumor suppressor annotation service
+  # Port 8080 internally; cBioPortal calls it via http://oncokb:8080
+  #
+  # Pinned to 3.20.3 to match the existing deployment and its DB schema.
+  # The DB dump was made against this version — do not upgrade the
+  # image without also planning a DB migration. Images moved from oncokb/ to
+  # mskcc/ namespace; latest stable is mskcc/oncokb:5.0.0 when ready to upgrade.
+  #
+  # Requires oncokb-mysql and oncokb-transcript-mysql to be running with pre-seeded data.
+  # ---------------------------------------------------------------------------
+  oncokb:
+    image: oncokb/oncokb:3.20.3
+    container_name: oncokb
+    restart: unless-stopped
+    environment:
+      JAVA_OPTS: >-
+        -Djdbc.driverClassName=com.mysql.jdbc.Driver
+        -Djdbc.url=jdbc:mysql://oncokb-mysql:3306/oncokb?useUnicode=yes&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
+        -Djdbc.username=${ONCOKB_DB_USER:-oncokb_user}
+        -Djdbc.password=${ONCOKB_DB_PASSWORD}
+        -Doncokb_transcript.url=http://oncokb-transcript:9090
+        -Doncokb_transcript.token=${ONCOKB_TRANSCRIPT_TOKEN}
+        -Dgenome_nexus.grch37.url=http://genome-nexus:8888
+        -Dis_public_instance=false
+        -Dcancerhotspots.website.link=http://cancerhotspots:8888
+        -Doncotree_url=http://oncotree/api/
+    depends_on:
+      oncokb-mysql:
+        condition: service_healthy
+      oncokb-transcript:
+        condition: service_healthy
+      oncotree:
+        condition: service_healthy
+    networks:
+      - cbio-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/api/v1/info || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  # ---------------------------------------------------------------------------
+  # OncoKB MySQL - holds the `oncokb` database (licensed data)
+  # Pre-seeded image built from your oncokb-private repo. Data is baked in —
+  # no manual DB migration required. Rebuild image when source data changes.
+  # ---------------------------------------------------------------------------
+  oncokb-mysql:
+    image: ${ONCOKB_MYSQL_IMAGE:?Set ONCOKB_MYSQL_IMAGE in .env}
+    platform: linux/amd64
+    container_name: oncokb-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: oncokb
+      MYSQL_USER: ${ONCOKB_DB_USER:-oncokb_user}
+      MYSQL_PASSWORD: ${ONCOKB_DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${ONCOKB_DB_ROOT_PASSWORD}
+    volumes:
+      - oncokb_mysql_data:/var/lib/mysql
+    networks:
+      - cbio-net
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # OncoKB Transcript - gene/transcript metadata service
+  # Port 9090 internally.
+  # Pinned to 0.9.4 to match the oncokb app version. Upgrade together.
+  # no-liquibase profile: DB must be pre-loaded (no schema migration at startup).
+  # Requires oncokb_transcript DB to be populated. Run scripts/pull-oncokb-db.sh first.
+  # ---------------------------------------------------------------------------
+  oncokb-transcript:
+    image: oncokb/oncokb-transcript:0.9.4
+    container_name: oncokb-transcript
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: prod,no-liquibase
+      APPLICATION_REDIS_ENABLED: "false"
+      SPRING_DATASOURCE_URL: "jdbc:mysql://oncokb-transcript-mysql:3306/oncokb_transcript?useUnicode=yes&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true"
+      SPRING_DATASOURCE_USERNAME: ${ONCOKB_DB_USER:-oncokb_user}
+      SPRING_DATASOURCE_PASSWORD: ${ONCOKB_DB_PASSWORD}
+      JHIPSTER_SECURITY_AUTHENTICATION_JWT_BASE64_SECRET: ${ONCOKB_TRANSCRIPT_JWT_SECRET}
+    depends_on:
+      oncokb-transcript-mysql:
+        condition: service_healthy
+    networks:
+      - cbio-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9090/management/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+  # ---------------------------------------------------------------------------
+  # OncoKB Transcript MySQL - holds the `oncokb_transcript` database (licensed data)
+  # Pre-seeded image built from your oncokb-private repo. See oncokb-mysql note above.
+  # ---------------------------------------------------------------------------
+  oncokb-transcript-mysql:
+    image: ${ONCOKB_TRANSCRIPT_MYSQL_IMAGE:?Set ONCOKB_TRANSCRIPT_MYSQL_IMAGE in .env}
+    platform: linux/amd64
+    container_name: oncokb-transcript-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: oncokb_transcript
+      MYSQL_USER: ${ONCOKB_DB_USER:-oncokb_user}
+      MYSQL_PASSWORD: ${ONCOKB_DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${ONCOKB_DB_ROOT_PASSWORD}
+    volumes:
+      - oncokb_transcript_mysql_data:/var/lib/mysql
+    networks:
+      - cbio-net
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # Cancer Hotspots - variant hotspot annotation used by OncoKB
+  # ---------------------------------------------------------------------------
+  cancerhotspots:
+    image: cbioportal/cancerhotspots:latest
+    platform: linux/amd64
+    container_name: cancerhotspots
+    restart: unless-stopped
+    networks:
+      - cbio-net
+
+  # ---------------------------------------------------------------------------
+  # OncoTree - local static API serving cached oncotree.info data
+  #
+  # Serves the tumor type taxonomy from version-controlled JSON files
+  # (data/oncotree/) via nginx. Eliminates the runtime dependency on the
+  # public oncotree.info API.
+  #
+  # To update the cached data:
+  #   ./scripts/update-oncotree.sh
+  # ---------------------------------------------------------------------------
+  oncotree:
+    image: nginx:alpine
+    container_name: oncotree
+    restart: unless-stopped
+    volumes:
+      - ./data/oncotree:/data:ro
+      - ./config/oncotree-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - cbio-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+networks:
+  cbio-net:
+    name: cbio-net
+
+volumes:
+  oncokb_mysql_data:
+    name: oncokb_mysql_data
+  oncokb_transcript_mysql_data:
+    name: oncokb_transcript_mysql_data

@@ -1,0 +1,12 @@
+---
+# Stop all Docker Compose services.
+# Usage: ansible-playbook playbooks/stop.yml
+- name: Stop cBioPortal stack
+  hosts: all
+  tasks:
+    - name: Stop all services
+      ansible.builtin.shell: "{{ compose_cmd }} down"
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ command_timeout }}"
+      poll: 5

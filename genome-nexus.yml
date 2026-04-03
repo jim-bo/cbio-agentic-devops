@@ -1,0 +1,134 @@
+services:
+
+  # ---------------------------------------------------------------------------
+  # Genome Nexus - main annotation REST API
+  # Port 8888 - http://localhost:8888
+  #
+  # Points to local gn-vep for fully standalone VEP consequence annotation.
+  # Set vep.static=true when using local VEP (disables version-check calls
+  # to the public Ensembl API).
+  # ---------------------------------------------------------------------------
+  genome-nexus:
+    image: genomenexus/gn-spring-boot:latest
+    container_name: genome-nexus
+    restart: unless-stopped
+    command:
+      - java
+      - -Dspring.data.mongodb.uri=mongodb://gn-mongo:27017/annotator
+      - -Dserver.port=8888
+      - -Dvep.url=http://gn-vep:8080/vep/human/hgvs/VARIANT?content-type=application/json&xref_refseq=1&ccds=1&canonical=1&domains=1&hgvs=1&numbers=1&protein=1&AlphaMissense=1
+      - -Dvep.static=true
+      - -Dvep.max_page_size=5000
+      - -Dgn_vep.timeout.seconds=300
+      - -jar
+      - /app.war
+    depends_on:
+      gn-mongo:
+        condition: service_healthy
+      gn-vep:
+        condition: service_started
+    ports:
+      - "8888:8888"
+    networks:
+      - cbio-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8888/annotation/17:g.41242962_41242963insGA || exit 1"]
+      interval: 30s
+      timeout: 15s
+      retries: 15
+      start_period: 90s
+
+  # ---------------------------------------------------------------------------
+  # Genome Nexus MongoDB
+  # Pre-seeded with GRCh37 annotation data (Ensembl 92).
+  # For GRCh38 use image tag: genomenexus/gn-mongo:grch38
+  # ---------------------------------------------------------------------------
+  gn-mongo:
+    image: genomenexus/gn-mongo:latest
+    container_name: gn-mongo
+    restart: unless-stopped
+    volumes:
+      - gn_mongo_data:/bitnami/mongodb
+    networks:
+      - cbio-net
+    healthcheck:
+      test: ["CMD-SHELL", "mongo --quiet --eval \"db.adminCommand('ping').ok\" || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # Genome Nexus VEP - local variant effect predictor
+  #
+  # Java wrapper around Ensembl VEP. Connects to gn-vep-db (MySQL with the
+  # pre-built Ensembl homo_sapiens_core transcript database) for fully local
+  # consequence annotation — no calls to external Ensembl REST API.
+  #
+  # Requires gn-vep-db to be healthy before annotations work.
+  # Exposed on port 6060 for debugging; genome-nexus calls it on 8080 internally.
+  # ---------------------------------------------------------------------------
+  gn-vep:
+    image: ${DOCKER_IMAGE_GN_VEP:-genomenexus/genome-nexus-vep:local}
+    container_name: gn-vep
+    restart: unless-stopped
+    # tini as PID 1 automatically reaps zombie Perl/VEP child processes
+    init: true
+    environment:
+      MYSQL_HOST: gn-vep-db
+      MYSQL_PORT: 3306
+      MYSQL_USER: ${GN_VEP_MYSQL_USER:-vep_user}
+      MYSQL_PASSWORD: ${GN_VEP_MYSQL_PASSWORD:-vep_password}
+      SPRING_PROFILES_ACTIVE: prod
+    depends_on:
+      gn-vep-db:
+        condition: service_healthy
+    networks:
+      - cbio-net
+
+  # ---------------------------------------------------------------------------
+  # Genome Nexus VEP MySQL - Ensembl homo_sapiens_core transcript database
+  #
+  # Pre-built Docker image containing the full Ensembl core DB for GRCh37.
+  # Image is large (~10 GB) and will be pulled automatically on first
+  # `docker compose up` if not already present — expect a long first-run.
+  #
+  # NOTE: This image has a baked-in root password of "root". The
+  # MYSQL_ROOT_PASSWORD env var is ignored because the data dir is pre-populated.
+  # The init script (gn-vep-db-init.sql) creates vep_user with
+  # mysql_native_password auth — required because Ensembl VEP's Perl DBI
+  # client does not support MySQL 8.0's default caching_sha2_password.
+  #
+  # For GRCh38 use: genomenexus/homo-sapiens-core-112-38:latest
+  # and update genome-nexus vep.url to remove the grch37 path prefix if needed.
+  # ---------------------------------------------------------------------------
+  gn-vep-db:
+    image: genomenexus/homo-sapiens-core-112-37:latest
+    container_name: gn-vep-db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${GN_VEP_MYSQL_ROOT_PASSWORD:-root_password}
+      MYSQL_USER: ${GN_VEP_MYSQL_USER:-vep_user}
+      MYSQL_PASSWORD: ${GN_VEP_MYSQL_PASSWORD:-vep_password}
+      MYSQL_DATABASE: homo_sapiens_core_112_37
+    volumes:
+      - gn_vep_db_data:/var/lib/mysql
+      - ./config/gn-vep-db-init.sql:/docker-entrypoint-initdb.d/create-vep-user.sql:ro
+    networks:
+      - cbio-net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "--password=root"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+      start_period: 60s
+
+networks:
+  cbio-net:
+    name: cbio-net
+
+volumes:
+  gn_mongo_data:
+    name: gn_mongo_data
+  gn_vep_db_data:
+    name: gn_vep_db_data

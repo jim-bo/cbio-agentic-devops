@@ -1,0 +1,73 @@
+---
+# Initialize cBioPortal base data (schema + seed).
+#
+# Usage:
+#   ansible-playbook playbooks/init-data.yml                          # local (default)
+#   ansible-playbook playbooks/init-data.yml -e target_env=gcp        # GCP Cloud SQL
+#
+# For local: downloads and loads cgds.sql + seed.sql.gz into MySQL.
+# For GCP: imports from a GCS bucket into Cloud SQL (WIP).
+
+- name: Initialize cBioPortal Base Data (Schema + Seed)
+  hosts: "{{ 'storage_vm' if target_env == 'gcp' else 'localhost' }}"
+  gather_facts: false
+  vars:
+    target_env: "local"
+    project_root: "{{ compose_project_dir | default(playbook_dir + '/../../') }}"
+    # GCP vars — set in inventory/gcp/gcp.yml or override with -e
+    sql_bucket: "cbioportal-init-{{ gcp_project_id | default('your-project') }}"
+
+  tasks:
+    # 1. Download Seed Data (Common logic)
+    - name: Ensure data directory exists
+      ansible.builtin.file:
+        path: "{{ project_root }}/data"
+        state: directory
+        mode: "0755"
+
+    - name: Download cgds.sql and seed.sql from GitHub if missing
+      ansible.builtin.get_url:
+        url: "https://raw.githubusercontent.com/cBioPortal/cbioportal/master/db-scripts/src/main/resources/cgds.sql"
+        dest: "{{ project_root }}/data/cgds.sql"
+        mode: "0644"
+      when: target_env == "local"
+
+    - name: Download seed.sql from GitHub if missing
+      ansible.builtin.get_url:
+        url: "https://github.com/cBioPortal/datahub/raw/master/seed.sql.gz"
+        dest: "{{ project_root }}/data/seed.sql.gz"
+        mode: "0644"
+      when: target_env == "local"
+
+    - name: Unzip seed.sql.gz
+      ansible.builtin.shell: "gunzip -f {{ project_root }}/data/seed.sql.gz"
+      args:
+        creates: "{{ project_root }}/data/seed.sql"
+      when: target_env == "local"
+
+    # 2. Load into Database (Local Branch)
+    - name: Load schema into local MySQL
+      ansible.builtin.shell: >
+        docker exec -i cbioportal-database-container
+        mysql -u root -p${DB_MYSQL_ROOT_PASSWORD} cbioportal
+        < {{ project_root }}/data/cgds.sql
+      when: target_env == "local"
+
+    - name: Load seed data into local MySQL
+      ansible.builtin.shell: >
+        docker exec -i cbioportal-database-container
+        mysql -u root -p${DB_MYSQL_ROOT_PASSWORD} cbioportal
+        < {{ project_root }}/data/seed.sql
+      when: target_env == "local"
+
+    # 3. Load into Database (GCP Branch — WIP)
+    - name: Load data into Cloud SQL (via gcloud import)
+      ansible.builtin.shell: >
+        gcloud sql import sql {{ cloud_sql_instance_name | default('cbioportal-db') }}
+        gs://{{ sql_bucket }}/{{ item }}
+        --database=cbioportal --project={{ gcp_project_id }} --quiet
+      loop:
+        - "cgds.sql"
+        - "seed.sql"
+      delegate_to: localhost
+      when: target_env == "gcp"

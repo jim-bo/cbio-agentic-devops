@@ -1,0 +1,122 @@
+---
+# Test the core cBioPortal stack (compose.yml) is healthy and responding.
+# Run with: cd deploy && ansible-playbook playbooks/test-core.yml
+#
+# Uses docker exec to curl/ping services from inside the container network —
+# no host port exposure required.
+#
+# Checks:
+#   - All containers are running
+#   - MySQL (cbioportal-database) is healthy
+#   - ClickHouse responds to SELECT 1 via HTTP API
+#   - Session service returns valid JSON
+#   - cBioPortal /api/info returns JSON with a portalVersion field
+#
+# NOTE: The ClickHouse importer can take up to 50 minutes on first run.
+# cBioPortal waits for the importer (service_healthy) before starting.
+# The playbook waits up to 30 × 30s = 15 min for cBioPortal to become healthy;
+# run manually after the importer has finished for faster feedback.
+
+- name: Test cBioPortal core stack
+  hosts: all
+  vars:
+    compose_project_dir: "{{ project_root | default(playbook_dir + '/../../') }}"
+    command_timeout: 120
+    core_compose_cmd: "docker compose -f compose.yml"
+
+  tasks:
+
+    # -------------------------------------------------------------------------
+    # Bring up the stack
+    # -------------------------------------------------------------------------
+    - name: Start core stack
+      ansible.builtin.shell: "{{ core_compose_cmd }} up -d"
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    - name: Wait for cBioPortal to be healthy
+      ansible.builtin.shell: |
+        status=$(docker inspect cbioportal-container --format '{{ "{{" }}.State.Health.Status{{ "}}" }}' 2>/dev/null)
+        test "$status" = "healthy"
+      register: cbio_health
+      until: cbio_health.rc == 0
+      retries: 30
+      delay: 30
+      changed_when: false
+
+    # -------------------------------------------------------------------------
+    # Container overview
+    # -------------------------------------------------------------------------
+    - name: Get container statuses
+      ansible.builtin.shell: "{{ core_compose_cmd }} ps"
+      args:
+        chdir: "{{ compose_project_dir }}"
+      register: core_ps
+      changed_when: false
+
+    - name: Show container statuses
+      ansible.builtin.debug:
+        msg: "{{ core_ps.stdout_lines }}"
+
+    # -------------------------------------------------------------------------
+    # ClickHouse
+    # -------------------------------------------------------------------------
+    - name: Test ClickHouse - SELECT 1
+      ansible.builtin.shell: >
+        docker exec cbioportal-clickhouse-container
+        curl -sf "http://localhost:8123/?query=SELECT+1"
+      register: ch_raw
+      changed_when: false
+
+    - name: Fail if ClickHouse did not return 1
+      ansible.builtin.fail:
+        msg: "ClickHouse SELECT 1 returned: {{ ch_raw.stdout | trim }}"
+      when: ch_raw.stdout | trim != "1"
+
+    # -------------------------------------------------------------------------
+    # Session service
+    # -------------------------------------------------------------------------
+    - name: Test session service - list sessions
+      ansible.builtin.shell: >
+        docker exec cbioportal-container
+        curl -sf http://cbioportal-session:5001/api/sessions/my_portal/
+      register: session_raw
+      changed_when: false
+
+    - name: Parse session response
+      ansible.builtin.set_fact:
+        session_response: "{{ session_raw.stdout | from_json }}"
+
+    # -------------------------------------------------------------------------
+    # cBioPortal API
+    # -------------------------------------------------------------------------
+    - name: Test cBioPortal - GET /api/info
+      ansible.builtin.shell: >
+        docker exec cbioportal-container
+        curl -sf http://localhost:8080/api/info
+      register: cbio_info_raw
+      changed_when: false
+
+    - name: Parse cBioPortal info
+      ansible.builtin.set_fact:
+        cbio_info: "{{ cbio_info_raw.stdout | from_json }}"
+
+    - name: Fail if portalVersion is missing from /api/info
+      ansible.builtin.fail:
+        msg: >
+          /api/info did not return a portalVersion field.
+          Response: {{ cbio_info_raw.stdout }}
+      when: cbio_info.portalVersion is not defined
+
+    # -------------------------------------------------------------------------
+    # Summary
+    # -------------------------------------------------------------------------
+    - name: All core stack tests passed
+      ansible.builtin.debug:
+        msg:
+          - "✓ ClickHouse: SELECT 1 = {{ ch_raw.stdout | trim }}"
+          - "✓ Session service: responded with valid JSON"
+          - "✓ cBioPortal: portalVersion = {{ cbio_info.portalVersion | default('unknown') }}"
+          - "✓ cBioPortal: dbVersion = {{ cbio_info.dbVersion | default('unknown') }}"

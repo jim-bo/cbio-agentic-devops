@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Download Data - cBioPortal</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: #f4f6f9;
+      color: #333;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    a { color: #2a6496; }
+
+    /* ── Header (matches portal style) ───────────────────────── */
+    .header {
+      background: #fff;
+      border-bottom: 2px solid #dde3ec;
+      padding: 0.8rem 2rem;
+      display: flex;
+      align-items: center;
+      gap: 1.5rem;
+    }
+
+    .header a.back {
+      font-size: 0.9rem;
+      text-decoration: none;
+      color: #2a6496;
+    }
+
+    .header a.back:hover { text-decoration: underline; }
+
+    .header h1 {
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: #333;
+    }
+
+    /* ── Content ─────────────────────────────────────────────── */
+    .content {
+      max-width: 800px;
+      width: 100%;
+      margin: 2rem auto;
+      padding: 0 1.5rem;
+    }
+
+    .card {
+      background: #fff;
+      border: 1px solid #dde3ec;
+      border-radius: 6px;
+      padding: 2rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .card h2 {
+      font-size: 1.3rem;
+      font-weight: 600;
+      color: #2a6496;
+      margin-bottom: 1rem;
+    }
+
+    .card p {
+      font-size: 0.95rem;
+      line-height: 1.7;
+      color: #444;
+      margin-bottom: 0.75rem;
+    }
+
+    /* ── Agreements ──────────────────────────────────────────── */
+    .agreement {
+      background: #f8f9fb;
+      border: 1px solid #dde3ec;
+      border-radius: 6px;
+      padding: 1.25rem 1.5rem;
+      margin-bottom: 1rem;
+    }
+
+    .agreement p {
+      margin-bottom: 0.75rem;
+      font-size: 0.92rem;
+      line-height: 1.6;
+    }
+
+    .agreement p:last-of-type { margin-bottom: 0.5rem; }
+
+    .agreement .example {
+      font-size: 0.85rem;
+      color: #666;
+      font-style: italic;
+      margin-top: 0.25rem;
+    }
+
+    .radio-group {
+      display: flex;
+      gap: 1.5rem;
+      margin-top: 0.5rem;
+    }
+
+    .radio-group label {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+
+    .radio-group input[type="radio"] {
+      cursor: pointer;
+    }
+
+    /* ── Download button ─────────────────────────────────────── */
+    .btn-download {
+      display: inline-block;
+      font-size: 1rem;
+      font-weight: 600;
+      padding: 0.75rem 2.5rem;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 0.15s;
+      text-decoration: none;
+      color: #fff;
+    }
+
+    .btn-download:enabled {
+      background: #5cb85c;
+    }
+
+    .btn-download:enabled:hover {
+      background: #4cae4c;
+    }
+
+    .btn-download:disabled {
+      background: #bbb;
+      cursor: not-allowed;
+    }
+
+    .download-section {
+      text-align: center;
+      margin-top: 1.5rem;
+    }
+
+    .download-note {
+      font-size: 0.82rem;
+      color: #888;
+      margin-top: 0.5rem;
+    }
+
+    /* ── Footer ──────────────────────────────────────────────── */
+    footer {
+      margin-top: auto;
+      background: #fff;
+      border-top: 1px solid #dde3ec;
+      text-align: center;
+      font-size: 0.8rem;
+      color: #888;
+      padding: 1rem;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <a href="/" class="back">&larr; Back to Portal</a>
+    <h1>Download Data</h1>
+  </div>
+
+  <div class="content">
+    <div class="card">
+      <h2>Download Data</h2>
+      <p>
+        Registered users may download de-identified data from this portal.
+        Before downloading, please review and agree to the following terms of access.
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>Terms of Access</h2>
+
+      <div class="agreement">
+        <p>
+          <strong>1. No Redistribution.</strong>
+          I agree not to redistribute cBioPortal data to any person or entity,
+          whether internally or externally, under any circumstances.
+        </p>
+        <p class="example">
+          For example, do not copy data to shared file servers, cloud storage, or
+          send datasets to collaborators via email. Collaborators should access
+          data through the portal directly.
+        </p>
+        <div class="radio-group">
+          <label><input type="radio" name="agree1" value="yes" onchange="checkAgreements()"> Agree</label>
+          <label><input type="radio" name="agree1" value="no" onchange="checkAgreements()"> Disagree</label>
+        </div>
+      </div>
+
+      <div class="agreement">
+        <p>
+          <strong>2. No Re-identification.</strong>
+          I agree not to use the data, alone or in combination with other data sources,
+          to identify or attempt to identify individual patients.
+        </p>
+        <p class="example">
+          For example, do not combine genomic data with clinical records, institutional
+          databases, or external datasets in ways that could reveal patient identities.
+        </p>
+        <div class="radio-group">
+          <label><input type="radio" name="agree2" value="yes" onchange="checkAgreements()"> Agree</label>
+          <label><input type="radio" name="agree2" value="no" onchange="checkAgreements()"> Disagree</label>
+        </div>
+      </div>
+
+      <div class="agreement">
+        <p>
+          <strong>3. Publication Approval.</strong>
+          I agree to contact the Data Use Committee and obtain approval before
+          publishing any results derived from the downloaded data.
+        </p>
+        <p class="example">
+          Contact your institution's data governance office for information on
+          the approval process and applicable IRB protocols.
+        </p>
+        <div class="radio-group">
+          <label><input type="radio" name="agree3" value="yes" onchange="checkAgreements()"> Agree</label>
+          <label><input type="radio" name="agree3" value="no" onchange="checkAgreements()"> Disagree</label>
+        </div>
+      </div>
+
+      <div class="download-section">
+        <button id="downloadBtn" class="btn-download" disabled onclick="startDownload()">
+          Download
+        </button>
+        <p class="download-note">All three agreements must be accepted to enable download.</p>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    Powered by <a href="https://www.cbioportal.org" target="_blank" rel="noopener">cBioPortal for Cancer Genomics</a>
+  </footer>
+
+  <script>
+    // Configure the download URL here. This should point to the data archive
+    // served by your institution (e.g. a static file on a web server or S3 bucket).
+    var DOWNLOAD_URL = '/data/profile_latest.tar.gz';
+
+    function checkAgreements() {
+      var a1 = document.querySelector('input[name="agree1"][value="yes"]');
+      var a2 = document.querySelector('input[name="agree2"][value="yes"]');
+      var a3 = document.querySelector('input[name="agree3"][value="yes"]');
+      var allAgreed = a1 && a1.checked && a2 && a2.checked && a3 && a3.checked;
+      document.getElementById('downloadBtn').disabled = !allAgreed;
+    }
+
+    function startDownload() {
+      window.location.href = DOWNLOAD_URL;
+    }
+  </script>
+
+</body>
+</html>

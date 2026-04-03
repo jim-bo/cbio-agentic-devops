@@ -1,0 +1,64 @@
+---
+# Download and load the cBioPortal seed database (cgds.sql + seed.sql.gz) into MySQL.
+# Usage: ansible-playbook playbooks/load-seed-data.yml
+- name: Load seed data into MySQL
+  hosts: all
+  tasks:
+    - name: Ensure data directory exists
+      ansible.builtin.file:
+        path: "{{ compose_project_dir }}/data"
+        state: directory
+        mode: "0755"
+
+    - name: Download cgds.sql
+      ansible.builtin.get_url:
+        url: "{{ seed_cgds_url }}"
+        dest: "{{ compose_project_dir }}/data/cgds.sql"
+        mode: "0644"
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    - name: Download seed SQL dump
+      ansible.builtin.get_url:
+        url: "{{ seed_sql_url }}"
+        dest: "{{ compose_project_dir }}/data/seed.sql.gz"
+        mode: "0644"
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    - name: Ensure MySQL container is running
+      ansible.builtin.shell: "{{ compose_cmd }} up -d {{ mysql_service }}"
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    - name: Wait for MySQL to be healthy
+      ansible.builtin.shell: >
+        {{ compose_cmd }} exec -T {{ mysql_service }}
+        mysqladmin ping -h localhost --silent
+      args:
+        chdir: "{{ compose_project_dir }}"
+      register: mysql_health
+      retries: 12
+      delay: 5
+      until: mysql_health.rc == 0
+      changed_when: false
+
+    - name: Load cgds.sql schema
+      ansible.builtin.shell: >
+        {{ compose_cmd }} exec -T {{ mysql_service }}
+        sh -c 'mysql -u $MYSQL_USER -p$MYSQL_PASSWORD $MYSQL_DATABASE < /docker-entrypoint-initdb.d/cgds.sql'
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    - name: Load seed data
+      ansible.builtin.shell: >
+        {{ compose_cmd }} exec -T {{ mysql_service }}
+        sh -c 'zcat /docker-entrypoint-initdb.d/seed.sql.gz | mysql -u $MYSQL_USER -p$MYSQL_PASSWORD $MYSQL_DATABASE'
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ command_timeout }}"
+      poll: 5

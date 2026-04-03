@@ -1,0 +1,53 @@
+---
+# Timeout for long-running commands (seconds)
+command_timeout: 60
+
+# Docker compose configuration
+compose_project_dir: "{{ project_root }}"
+
+# Optional service flags (override with -e at runtime)
+include_genome_nexus: false
+include_oncokb: false
+include_oidc: false
+
+# Compose file management:
+#   By default, `docker compose` reads COMPOSE_FILE from .env.
+#   If any include_* flag is explicitly passed (-e include_oidc=true),
+#   we build an explicit -f list that overrides the .env default.
+compose_files_list:
+  - "-f compose.yml"
+  - "{{ '-f genome-nexus.yml' if include_genome_nexus | bool else '' }}"
+  - "{{ '-f oncokb.yml' if include_oncokb | bool else '' }}"
+  - "{{ '-f oidc.yml' if include_oidc | bool else '' }}"
+
+compose_files: "{{ compose_files_list | select('ne', '') | join(' ') }}"
+
+# When no include_* flags are set, rely on COMPOSE_FILE from .env.
+# When any flag is set, use the explicit -f list.
+_any_override: "{{ include_genome_nexus | bool or include_oncokb | bool or include_oidc | bool }}"
+compose_cmd: "docker compose{{ ' ' + compose_files if _any_override else '' }}"
+
+# Pre-downloaded studies directory (set to your local downloads path)
+# Override at runtime: -e study_source_dir=/path/to/downloads
+study_source_dir: ""
+
+# ---------------------------------------------------------------------------
+# Data provisioning: local source paths
+#
+# Set these to an rsync-compatible source (user@host:/path or /local/path)
+# to pull files from your network instead of downloading from the internet.
+# Leave empty ("") to use the public download URL as a fallback.
+# ---------------------------------------------------------------------------
+
+# NOTE: Genome Nexus VEP data is provided via the Docker image
+# genomenexus/homo-sapiens-core-112-37 (~10 GB). No file-based VEP cache needed.
+# Docker will pull it automatically on first `docker compose up` — expect a slow first run.
+
+# Institutional data (no public fallback - must provide local source)
+local_keycloak_config_dir: "" # e.g. "fileserver:/data/keycloak"
+local_tls_certs_dir: "" # e.g. "fileserver:/data/certs"
+
+# Container names (match compose service names)
+cbioportal_service: cbioportal
+mysql_service: cbioportal-database
+clickhouse_importer_service: cbioportal-clickhouse-importer

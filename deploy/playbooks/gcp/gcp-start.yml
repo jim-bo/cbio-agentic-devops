@@ -1,0 +1,42 @@
+---
+- name: Start cBioPortal Private Environment
+  hosts: localhost
+  gather_facts: false
+  collections:
+    - google.cloud
+  vars_files:
+    - "../inventory/gcp.yml"
+    - "../group_vars/all.yml"
+
+  tasks:
+    # 1. Start Storage VM
+    - name: Start Storage VM (ClickHouse/Mongo)
+      google.cloud.gcp_compute_instance:
+        name: "{{ storage_vm_name }}"
+        zone: "{{ gcp_zone }}"
+        project: "{{ gcp_project_id }}"
+        auth_kind: "application"
+        status: "RUNNING"
+        state: present
+      register: vm_start
+
+    - name: Wait for VM to be ready
+      ansible.builtin.pause:
+        seconds: 10
+      when: vm_start.changed
+
+    # 2. Scale Cloud Run to 1
+    - name: Scale Cloud Run cbioportal-v2 to 1 instance
+      ansible.builtin.shell: >
+        gcloud run services update cbioportal-v2
+        --min-instances=1
+        --region={{ gcp_region }}
+        --project={{ gcp_project_id }}
+      register: run_scale
+
+    - name: Display Status
+      ansible.builtin.debug:
+        msg: 
+          - "Storage VM Status: {{ vm_start.status }}"
+          - "Cloud Run Scale: SUCCESS"
+          - "URL: https://cbioportal-v2-282273085531.us-east1.run.app"

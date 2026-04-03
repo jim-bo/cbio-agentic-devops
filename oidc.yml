@@ -1,0 +1,39 @@
+services:
+
+  # ---------------------------------------------------------------------------
+  # OIDC auth overlay for cBioPortal
+  #
+  # Overrides the cBioPortal `command:` to enable OAuth2/OIDC authentication
+  # via an external Keycloak instance.
+  #
+  # No new containers are added — this only reconfigures the core service.
+  #
+  # Usage:
+  #   docker compose -f compose.yml -f oidc.yml up -d
+  #   Or add oidc.yml to COMPOSE_FILE in .env
+  #
+  # Required .env vars:
+  #   OIDC_ISSUER_URI    e.g. https://your-keycloak.example.com/realms/your-realm
+  #   OIDC_CLIENT_ID     e.g. cbioportal
+  #   OIDC_CLIENT_SECRET (from Keycloak client credentials)
+  #
+  # NOTE: The Keycloak client must be registered and configured before OIDC
+  # login will work. This overlay only adjusts cBioPortal's Java args.
+  # ---------------------------------------------------------------------------
+  cbioportal:
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        java -Xms2g -Xmx4g
+        -cp '/cbioportal-webapp:/cbioportal-webapp/lib/*'
+        org.cbioportal.PortalApplication
+        --spring.config.location=cbioportal-webapp/application.properties
+        --authenticate=oauth2
+        --spring.security.oauth2.client.provider.keycloak.issuer-uri=${OIDC_ISSUER_URI}
+        --spring.security.oauth2.client.registration.keycloak.client-id=${OIDC_CLIENT_ID}
+        --spring.security.oauth2.client.registration.keycloak.client-secret=${OIDC_CLIENT_SECRET}
+        --spring.security.oauth2.client.registration.keycloak.scope=openid,profile,email,roles
+        --session.service.url=http://cbioportal-session:5001/api/sessions/my_portal/
+        --clickhouse_mode=true
+        --spring.profiles.active=clickhouse

@@ -1,0 +1,22 @@
+---
+- name: Sync Configs to Storage VM
+  hosts: storage_vm
+  gather_facts: false
+  tasks:
+    - name: Ensure project directory exists
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/cbioportal"
+        state: directory
+        mode: '0755'
+
+    - name: Copy compose.yml
+      ansible.builtin.copy:
+        src: "../../compose.yml"
+        dest: "/home/{{ ansible_user }}/cbioportal/compose.yml"
+        mode: '0644'
+
+    - name: Copy .env
+      ansible.builtin.copy:
+        src: "../../.env.example" # Default placeholder
+        dest: "/home/{{ ansible_user }}/cbioportal/.env"
+        mode: '0600'

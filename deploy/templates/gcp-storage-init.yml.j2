@@ -1,0 +1,25 @@
+#cloud-config
+
+write_files:
+  - path: /etc/docker-compose.yml
+    permissions: 0644
+    owner: root
+    content: |
+      services:
+        clickhouse:
+          image: clickhouse/clickhouse-server:24.10
+          container_name: cbioportal-clickhouse
+          ports:
+            - "8123:8123"
+            - "9000:9000"
+          restart: always
+
+        mongo:
+          image: mongo:4.2
+          container_name: cbioportal-mongo
+          ports:
+            - "27017:27017"
+          restart: always
+
+runcmd:
+  - docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /etc:/etc/docker-compose wernight/docker-compose up -d

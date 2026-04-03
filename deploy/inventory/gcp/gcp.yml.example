@@ -1,0 +1,47 @@
+# GCP inventory — copy to gcp.yml and fill in your project values.
+# gcp.yml is gitignored (contains project-specific IDs and credentials).
+---
+all:
+  vars:
+    gcp_project_id: "your-gcp-project-id"
+    gcp_region: "us-east1"
+    gcp_zone: "us-east1-b"
+
+    # Networking
+    vpc_name: "cbioportal-private-vpc"
+    subnet_name: "cbioportal-subnet"
+    subnet_cidr: "10.128.0.0/24"
+    vpc_access_connector_name: "cbioportal-connector"
+    vpc_access_connector_cidr: "10.8.0.0/28"
+
+    # Cloud SQL (MySQL)
+    cloud_sql_instance_name: "cbioportal-db"
+    cloud_sql_private_ip: ""       # Private IP assigned after provisioning
+    db_mysql_version: "MYSQL_8_0"
+    db_tier: "db-n1-standard-2"
+    db_mysql_username: "cbio_user"
+    db_mysql_password: ""          # Set a strong password
+
+    # Compute Engine (ClickHouse + MongoDB)
+    storage_vm_name: "cbioportal-storage-vm"
+    storage_vm_machine_type: "e2-standard-4"
+    storage_vm_private_ip: ""      # Private IP assigned after provisioning
+    storage_vm_image: "projects/cos-cloud/global/images/family/cos-stable"
+
+    # cBioPortal
+    cbioportal_image: "cbioportal/cbioportal:v7.0.0-rc.7"
+    cbioportal_cloud_run_url: ""   # Cloud Run URL assigned after deployment
+
+  children:
+    storage_vm:
+      hosts:
+        cbioportal-storage-vm:
+          ansible_host: ""         # Private IP of storage VM (fill after provisioning)
+          ansible_ssh_common_args: >-
+            -o ProxyCommand="gcloud compute start-iap-tunnel
+            cbioportal-storage-vm 22
+            --local-host-port=localhost:%p
+            --zone=us-east1-b
+            --project=your-gcp-project-id
+            --quiet"
+          ansible_user: "your-username"

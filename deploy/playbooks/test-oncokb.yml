@@ -1,0 +1,130 @@
+---
+# Test the OncoKB overlay services are healthy and responding correctly.
+# Run with: cd deploy && ansible-playbook playbooks/test-oncokb.yml
+#
+# Uses docker exec to curl services from inside the container network —
+# no host port exposure required.
+#
+# Checks:
+#   - All containers are running
+#   - OncoKB API returns curated genes
+#   - OncoKB Transcript service is healthy (actuator/health)
+#   - CancerHotspots API is reachable
+#
+# NOTE: oncotree is NOT tested here. The cbioportal/oncotree Docker image
+# requires an MSK-internal GraphDB service (graphite.url) that cannot run
+# standalone. OncoKB points to the public oncotree.info API instead.
+
+- name: Test OncoKB overlay
+  hosts: all
+  vars:
+    compose_project_dir: "{{ project_root | default(playbook_dir + '/../../') }}"
+    command_timeout: 120
+    oncokb_compose_cmd: "docker compose -f oncokb.yml"
+
+  tasks:
+
+    # -------------------------------------------------------------------------
+    # Bring up the stack
+    # -------------------------------------------------------------------------
+    - name: Start OncoKB overlay
+      ansible.builtin.shell: "{{ oncokb_compose_cmd }} up -d"
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ command_timeout }}"
+      poll: 5
+
+    - name: Wait for OncoKB to be healthy
+      ansible.builtin.shell: |
+        status=$(docker inspect oncokb --format '{{ "{{" }}.State.Health.Status{{ "}}" }}' 2>/dev/null)
+        test "$status" = "healthy"
+      register: oncokb_health
+      until: oncokb_health.rc == 0
+      retries: 20
+      delay: 15
+      changed_when: false
+
+    # -------------------------------------------------------------------------
+    # Container health
+    # -------------------------------------------------------------------------
+    - name: Get OncoKB container statuses
+      ansible.builtin.shell: "{{ oncokb_compose_cmd }} ps"
+      args:
+        chdir: "{{ compose_project_dir }}"
+      register: oncokb_ps
+      changed_when: false
+
+    - name: Show container statuses
+      ansible.builtin.debug:
+        msg: "{{ oncokb_ps.stdout_lines }}"
+
+    # -------------------------------------------------------------------------
+    # OncoKB API
+    # -------------------------------------------------------------------------
+    - name: Test OncoKB - fetch curated genes
+      ansible.builtin.shell: >
+        docker exec oncokb curl -sf http://localhost:8080/api/v1/utils/allCuratedGenes
+      register: oncokb_genes_raw
+      changed_when: false
+
+    - name: Parse OncoKB gene count
+      ansible.builtin.set_fact:
+        oncokb_gene_count: "{{ oncokb_genes_raw.stdout | from_json | length }}"
+
+    - name: Fail if OncoKB returned no genes
+      ansible.builtin.fail:
+        msg: "OncoKB returned 0 curated genes — DB may not be loaded"
+      when: oncokb_gene_count | int == 0
+
+    - name: Show OncoKB curated gene count
+      ansible.builtin.debug:
+        msg: "OncoKB curated genes: {{ oncokb_gene_count }}"
+
+    # -------------------------------------------------------------------------
+    # OncoKB Transcript health
+    # -------------------------------------------------------------------------
+    - name: Test OncoKB Transcript - health check
+      ansible.builtin.shell: >
+        docker exec oncokb-transcript curl -sf http://localhost:9090/actuator/health
+      register: oncokb_transcript_health_raw
+      changed_when: false
+
+    - name: Parse OncoKB Transcript health status
+      ansible.builtin.set_fact:
+        oncokb_transcript_status: "{{ (oncokb_transcript_health_raw.stdout | from_json).status }}"
+
+    - name: Fail if OncoKB Transcript is not UP
+      ansible.builtin.fail:
+        msg: "OncoKB Transcript health status: {{ oncokb_transcript_status }}"
+      when: oncokb_transcript_status != "UP"
+
+    - name: Show OncoKB Transcript health status
+      ansible.builtin.debug:
+        msg: "OncoKB Transcript status: {{ oncokb_transcript_status }}"
+
+    # -------------------------------------------------------------------------
+    # CancerHotspots API
+    # -------------------------------------------------------------------------
+    - name: Test CancerHotspots - fetch single hotspots
+      ansible.builtin.shell: >
+        docker exec cancerhotspots wget -qO- http://localhost:28080/api/hotspots/single
+      register: hotspots_raw
+      changed_when: false
+
+    - name: Parse CancerHotspots count
+      ansible.builtin.set_fact:
+        hotspots_count: "{{ hotspots_raw.stdout | from_json | length }}"
+
+    - name: Show CancerHotspots count
+      ansible.builtin.debug:
+        msg: "CancerHotspots single hotspots: {{ hotspots_count }}"
+
+    # -------------------------------------------------------------------------
+    # Summary
+    # -------------------------------------------------------------------------
+    - name: All OncoKB overlay tests passed
+      ansible.builtin.debug:
+        msg:
+          - "✓ OncoKB: {{ oncokb_gene_count }} curated genes"
+          - "✓ OncoKB Transcript: {{ oncokb_transcript_status }}"
+          - "✓ CancerHotspots: {{ hotspots_count }} hotspots"

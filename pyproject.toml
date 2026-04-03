@@ -1,0 +1,22 @@
+[project]
+name = "cbioportal"
+version = "0.1.0"
+description = "Self-hosted cBioPortal v7 Docker Compose deployment with Ansible orchestration"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "ansible>=12.3.0",
+    "requests>=2.33.0",
+]
+
+[project.optional-dependencies]
+gcp = [
+    "cloud-sql-python-connector[pymysql]>=1.20.1",
+    "google-auth>=2.49.1",
+    "google-cloud-compute>=1.46.0",
+    "google-cloud-run>=0.15.0",
+    "google-cloud-secret-manager>=2.26.0",
+]
+scripts = [
+    "pandas>=3.0.1",
+]

@@ -1,0 +1,26 @@
+services:
+
+  # ---------------------------------------------------------------------------
+  # Landing page nginx
+  #
+  # Serves customizations/landing-page/ at http://localhost/ and proxies
+  # /cbioportal/ to the cBioPortal container.
+  #
+  # Usage — add to COMPOSE_FILE in .env:
+  #   COMPOSE_FILE=compose.yml:genome-nexus.yml:oncokb.yml:customizations/landing-page.yml
+  # ---------------------------------------------------------------------------
+  landing-page:
+    image: nginx:1.27-alpine
+    container_name: landing-page-container
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./customizations/landing-page:/usr/share/nginx/html:ro
+      - ./customizations/landing-page/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./customizations/download-data:/usr/share/nginx/download:ro
+    depends_on:
+      cbioportal:
+        condition: service_healthy
+    networks:
+      - cbio-net

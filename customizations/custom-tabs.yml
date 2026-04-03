@@ -1,0 +1,21 @@
+services:
+
+  # ---------------------------------------------------------------------------
+  # Custom header tabs overlay
+  #
+  # Replaces the stock index.html with a version that injects extra nav links
+  # into the portal header bar (e.g. "Download Data").
+  #
+  # Edit customizations/custom-tabs/index.html to add/remove tabs — see the
+  # CUSTOM_HEADER_LINKS array near the bottom of the file.
+  #
+  # Usage — add to COMPOSE_FILE in .env:
+  #   COMPOSE_FILE=compose.yml:...:customizations/custom-tabs.yml
+  #
+  # NOTE: The custom index.html is version-coupled to the cBioPortal image.
+  # When upgrading the image, diff the stock template against your custom
+  # version and merge any upstream changes.
+  # ---------------------------------------------------------------------------
+  cbioportal:
+    volumes:
+      - ./customizations/custom-tabs/index.html:/cbioportal-webapp/templates/index.html:ro

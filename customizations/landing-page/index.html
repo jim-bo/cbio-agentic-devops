@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>cBioPortal for Cancer Genomics</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: #e8eef4;
+      color: #333;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    a { color: #2a6496; }
+    a:hover { text-decoration: underline; }
+
+    /* ── Top bar ─────────────────────────────────────────────── */
+    .topbar {
+      background: #fff;
+      border-bottom: 1px solid #cdd6de;
+      padding: 0.8rem 2rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .topbar .institution {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      text-decoration: none;
+      color: #333;
+    }
+
+    .topbar .institution svg {
+      width: 44px;
+      height: 44px;
+    }
+
+    .topbar .institution-name {
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: #2a6496;
+      line-height: 1.2;
+    }
+
+    .topbar .institution-name span {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 400;
+      color: #666;
+    }
+
+    .topbar nav {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+
+    .topbar nav a {
+      padding: 0.4rem 0.9rem;
+      border-radius: 4px;
+      font-size: 0.88rem;
+      text-decoration: none;
+      color: #555;
+      transition: background 0.15s;
+    }
+
+    .topbar nav a:hover {
+      background: #eef2f7;
+      text-decoration: none;
+    }
+
+    .topbar nav a.active {
+      background: #5b9bd5;
+      color: #fff;
+    }
+
+    .topbar nav a.active:hover {
+      background: #4a89c4;
+    }
+
+    /* ── Hero card ───────────────────────────────────────────── */
+    .hero-card {
+      max-width: 960px;
+      width: 100%;
+      margin: 2rem auto;
+      padding: 0 1.5rem;
+    }
+
+    .hero-card-inner {
+      background: #fff;
+      border: 1px solid #cdd6de;
+      border-radius: 6px;
+      padding: 3rem 2rem;
+      text-align: center;
+    }
+
+    .hero-card-inner .logo-lockup {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.75rem;
+      margin-bottom: 1.2rem;
+    }
+
+    .hero-card-inner .logo-lockup svg {
+      width: 64px;
+      height: 64px;
+    }
+
+    .hero-card-inner .logo-lockup .wordmark {
+      text-align: left;
+    }
+
+    .hero-card-inner .logo-lockup .wordmark .name {
+      font-size: 2.2rem;
+      font-weight: 700;
+      color: #3a7c3a;
+      line-height: 1;
+    }
+
+    .hero-card-inner .logo-lockup .wordmark .tagline {
+      font-size: 0.95rem;
+      color: #7a8a7a;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      font-weight: 400;
+    }
+
+    .hero-card-inner .description {
+      font-size: 1.05rem;
+      color: #555;
+      max-width: 580px;
+      margin: 0 auto 1.8rem;
+      line-height: 1.6;
+    }
+
+    .hero-buttons {
+      display: flex;
+      gap: 0.75rem;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-block;
+      font-size: 1rem;
+      font-weight: 600;
+      padding: 0.65rem 2rem;
+      border-radius: 5px;
+      text-decoration: none;
+      transition: background 0.15s, transform 0.1s;
+      min-width: 120px;
+      text-align: center;
+    }
+
+    .btn:hover { text-decoration: none; }
+
+    .btn-login {
+      background: #5b9bd5;
+      color: #fff;
+    }
+
+    .btn-login:hover { background: #4a89c4; }
+
+    .btn-register {
+      background: #e8534a;
+      color: #fff;
+    }
+
+    .btn-register:hover { background: #d14640; }
+
+    /* ── Content sections ────────────────────────────────────── */
+    .section {
+      max-width: 960px;
+      width: 100%;
+      margin: 0 auto 1.5rem;
+      padding: 0 1.5rem;
+    }
+
+    .section-inner {
+      background: #fff;
+      border: 1px solid #cdd6de;
+      border-radius: 6px;
+      padding: 1.5rem 2rem;
+    }
+
+    .section-inner h2 {
+      font-size: 1.3rem;
+      font-weight: 600;
+      color: #3a7c3a;
+      margin-bottom: 0.8rem;
+    }
+
+    .section-inner p {
+      font-size: 0.95rem;
+      line-height: 1.7;
+      color: #444;
+      margin-bottom: 0.5rem;
+    }
+
+    .section-inner p:last-child { margin-bottom: 0; }
+
+    /* ── What's New list ─────────────────────────────────────── */
+    .whats-new ul {
+      list-style: disc;
+      padding-left: 1.5rem;
+    }
+
+    .whats-new ul li {
+      font-size: 0.93rem;
+      line-height: 1.6;
+      color: #444;
+      margin-bottom: 0.8rem;
+    }
+
+    .whats-new ul li:last-child { margin-bottom: 0; }
+
+    .whats-new ul li strong {
+      color: #333;
+    }
+
+    .whats-new .note {
+      font-size: 0.9rem;
+      color: #666;
+      margin-top: 1rem;
+    }
+
+    /* ── Example Data banner ─────────────────────────────────── */
+    .examples-banner {
+      max-width: 960px;
+      width: 100%;
+      margin: 0 auto 1.5rem;
+      padding: 0 1.5rem;
+    }
+
+    .examples-header {
+      background: #4a6a8a;
+      color: #fff;
+      padding: 0.7rem 1.5rem;
+      border-radius: 6px 6px 0 0;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    .examples-body {
+      background: #fff;
+      border: 1px solid #cdd6de;
+      border-top: none;
+      border-radius: 0 0 6px 6px;
+      padding: 1.5rem;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+    }
+
+    @media (max-width: 640px) {
+      .examples-body { grid-template-columns: 1fr; }
+    }
+
+    .example-item {
+      display: flex;
+      gap: 1rem;
+      align-items: start;
+    }
+
+    .example-item .placeholder {
+      flex-shrink: 0;
+      width: 200px;
+      height: 120px;
+      background: linear-gradient(135deg, #e4ebd4 0%, #d0dcc0 100%);
+      border: 1px solid #c8d4b8;
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.78rem;
+      color: #6a7a5a;
+      text-align: center;
+      padding: 0.5rem;
+    }
+
+    .example-item .desc {
+      font-size: 0.9rem;
+      line-height: 1.6;
+      color: #444;
+    }
+
+    /* ── Footer ──────────────────────────────────────────────── */
+    footer {
+      margin-top: auto;
+      background: #fff;
+      border-top: 1px solid #cdd6de;
+      text-align: center;
+      font-size: 0.8rem;
+      color: #888;
+      padding: 1.2rem 1rem;
+    }
+
+    footer a { color: #2a6496; }
+  </style>
+</head>
+<body>
+
+  <!-- ── Top bar ── -->
+  <div class="topbar">
+    <a href="/landing" class="institution">
+      <!-- Replace with your institution's logo -->
+      <svg viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg" fill="none">
+        <circle cx="22" cy="22" r="20" stroke="#5b9bd5" stroke-width="2"/>
+        <path d="M14 28 Q22 8 30 28" stroke="#3a7c3a" stroke-width="2.5" fill="none"/>
+        <path d="M12 24 Q22 12 32 24" stroke="#5b9bd5" stroke-width="2" fill="none"/>
+        <circle cx="22" cy="18" r="3" fill="#3a7c3a"/>
+      </svg>
+      <div class="institution-name">
+        Cancer Genomics Center
+        <span>Research Institute</span>
+      </div>
+    </a>
+    <nav>
+      <a href="/landing" class="active">Home</a>
+      <a href="https://docs.cbioportal.org" target="_blank" rel="noopener">FAQs</a>
+      <a href="mailto:cbioportal-support@example.com">Contact</a>
+    </nav>
+  </div>
+
+  <!-- ── Hero ── -->
+  <div class="hero-card">
+    <div class="hero-card-inner">
+      <div class="logo-lockup">
+        <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" fill="none">
+          <rect x="4" y="4" width="24" height="24" rx="3" fill="#3a7c3a"/>
+          <rect x="32" y="4" width="12" height="24" rx="3" fill="#5b9bd5"/>
+          <rect x="48" y="4" width="12" height="24" rx="3" fill="#8bc34a"/>
+          <rect x="4" y="32" width="12" height="12" rx="3" fill="#5b9bd5"/>
+          <rect x="20" y="32" width="24" height="12" rx="3" fill="#8bc34a"/>
+          <rect x="48" y="32" width="12" height="12" rx="3" fill="#3a7c3a"/>
+          <rect x="4" y="48" width="12" height="12" rx="3" fill="#8bc34a"/>
+          <rect x="20" y="48" width="12" height="12" rx="3" fill="#3a7c3a"/>
+          <rect x="36" y="48" width="24" height="12" rx="3" fill="#5b9bd5"/>
+        </svg>
+        <div class="wordmark">
+          <div class="name">cBioPortal</div>
+          <div class="tagline">for Cancer Genomics</div>
+        </div>
+      </div>
+      <p class="description">
+        A web-based platform for exploring and analyzing large-scale cancer
+        genomic data sets.
+      </p>
+      <div class="hero-buttons">
+        <a href="/" class="btn btn-login">Login</a>
+        <a href="mailto:cbioportal-support@example.com" class="btn btn-register">Register</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Getting Started ── -->
+  <div class="section">
+    <div class="section-inner">
+      <h2>Getting started with cBioPortal:</h2>
+      <p>
+        New to cBioPortal? Trying to understand what data is available or how to get started?
+        We have a general <a href="https://docs.cbioportal.org/user-guide/" target="_blank" rel="noopener">user guide</a>,
+        <a href="https://docs.cbioportal.org/user-guide/faq/" target="_blank" rel="noopener">frequently asked questions</a>,
+        and <a href="https://www.cbioportal.org/tutorials" target="_blank" rel="noopener">video tutorials</a>
+        to help you get the most out of the portal.
+      </p>
+    </div>
+  </div>
+
+  <!-- ── What's New ── -->
+  <div class="section">
+    <div class="section-inner whats-new">
+      <h2>What's New</h2>
+      <p>Welcome to our institutional cBioPortal.</p>
+      <ul>
+        <li>
+          Public multi-institutional cancer genomics data can be accessed at
+          <a href="https://genie.cbioportal.org" target="_blank" rel="noopener">genie.cbioportal.org</a>.
+        </li>
+        <li>
+          New cohort with AI-derived annotations is available! Sequencing panel data
+          supplemented with clinical data derived from AI and advanced mathematical models.
+          See the study description in the portal for more information.
+        </li>
+        <li>
+          Multiplex immunofluorescence data has been updated with over 2,000 samples,
+          including cancer type, summary statistics, and images. In cases where sequencing
+          was run on the same specimen, those results are also included. Image files and
+          other large-format data are available via institutional cloud storage.
+        </li>
+        <li>
+          Structural variant data is now included for all samples in the latest cohort release.
+        </li>
+        <li>
+          Rapid heme panel data is now available! See the
+          <a href="https://docs.cbioportal.org/user-guide/faq/" target="_blank" rel="noopener">FAQs</a>
+          for a description of the data and variant annotation scheme. Data is continually
+          updated as new samples are processed.
+        </li>
+        <li>
+          Registered users can now download all de-identified sequencing data directly from the portal.
+        </li>
+      </ul>
+      <p class="note">
+        For public datasets, visit <a href="https://www.cbioportal.org" target="_blank" rel="noopener">cbioportal.org</a>.
+      </p>
+    </div>
+  </div>
+
+  <!-- ── Example Data ── -->
+  <div class="examples-banner">
+    <div class="examples-header">Example Data and Screenshots</div>
+    <div class="examples-body">
+      <div class="example-item">
+        <div class="placeholder">OncoPrint<br/>visualization</div>
+        <div class="desc">
+          Example OncoPrint of genomic alterations in Lung Adenocarcinoma.
+          Mutations and copy number alterations for EGFR, KRAS, and NF1 are shown.
+        </div>
+      </div>
+      <div class="example-item">
+        <div class="placeholder">Mutation frequency<br/>lollipop plot</div>
+        <div class="desc">
+          Mutation frequency across the EGFR protein domain structure, showing
+          hotspot regions and functional impact annotations.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Footer ── -->
+  <footer>
+    Powered by <a href="https://www.cbioportal.org" target="_blank" rel="noopener">cBioPortal for Cancer Genomics</a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://github.com/cBioPortal/cbioportal" target="_blank" rel="noopener">Open Source</a>
+    &nbsp;&middot;&nbsp;
+    Please cite
+    <a href="https://pubmed.ncbi.nlm.nih.gov/23550210/" target="_blank" rel="noopener">Gao et al. 2013</a> &amp;
+    <a href="https://pubmed.ncbi.nlm.nih.gov/22588877/" target="_blank" rel="noopener">Cerami et al. 2012</a>
+  </footer>
+
+  <script>
+    // Pull live study counts from the portal API to show on the landing page
+    fetch('/api/studies?pageSize=10000&projection=SUMMARY')
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(studies => {
+        const count = studies.length;
+        const samples = studies.reduce((n, s) => n + (s.allSampleCount || 0), 0);
+        // Inject stats into the description if desired
+      })
+      .catch(() => {});
+  </script>
+
+</body>
+</html>

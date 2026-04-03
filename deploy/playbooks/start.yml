@@ -1,0 +1,78 @@
+---
+# Start the local cBioPortal Docker Compose stack.
+#
+# Usage (from deploy/):
+#   ansible-playbook playbooks/start.yml
+#
+# What this does:
+#   1. Generates config/application.properties from the cBioPortal image + .env
+#   2. Downloads seed data files (cgds.sql, seed.sql.gz) — idempotent, skips if present
+#   3. Starts all Docker Compose services (MySQL auto-loads seed files on first run)
+#   4. Waits for cBioPortal to become healthy (ClickHouse importer can take ~50 min first run)
+#   5. Prints container statuses
+
+- name: Start local cBioPortal stack
+  hosts: all
+  vars:
+    # Allow up to 60 min for first-run ClickHouse importer init (360 × 10s)
+    startup_retries: 360
+    startup_delay: 10
+
+  tasks:
+
+    # -------------------------------------------------------------------------
+    # Generate application.properties
+    # -------------------------------------------------------------------------
+    - name: Generate config/application.properties
+      ansible.builtin.shell: bash config/init.sh
+      args:
+        chdir: "{{ compose_project_dir }}"
+      changed_when: true
+
+    # -------------------------------------------------------------------------
+    # Download seed data files (idempotent — skips if already present)
+    # -------------------------------------------------------------------------
+    - name: Download seed data files
+      ansible.builtin.shell: bash data/init.sh
+      args:
+        chdir: "{{ compose_project_dir }}"
+      changed_when: true
+
+    # -------------------------------------------------------------------------
+    # Start the stack
+    # -------------------------------------------------------------------------
+    - name: Start Docker Compose stack
+      ansible.builtin.shell: "{{ compose_cmd }} up -d"
+      args:
+        chdir: "{{ compose_project_dir }}"
+
+    # -------------------------------------------------------------------------
+    # Wait for cBioPortal to be healthy
+    # cBioPortal itself waits for the ClickHouse importer (service_healthy),
+    # which can take up to 50 minutes on first run.
+    # -------------------------------------------------------------------------
+    - name: Wait for cBioPortal to be healthy
+      ansible.builtin.shell: |
+        status=$(docker inspect cbioportal-container --format '{{ "{{" }}.State.Health.Status{{ "}}" }}' 2>/dev/null)
+        test "$status" = "healthy"
+      register: cbio_health
+      until: cbio_health.rc == 0
+      retries: "{{ startup_retries }}"
+      delay: "{{ startup_delay }}"
+      changed_when: false
+
+    # -------------------------------------------------------------------------
+    # Summary
+    # -------------------------------------------------------------------------
+    - name: Get container statuses
+      ansible.builtin.shell: "{{ compose_cmd }} ps"
+      args:
+        chdir: "{{ compose_project_dir }}"
+      register: stack_ps
+      changed_when: false
+
+    - name: Stack is up
+      ansible.builtin.debug:
+        msg:
+          - "{{ stack_ps.stdout_lines }}"
+          - "cBioPortal is healthy at http://localhost:8080"

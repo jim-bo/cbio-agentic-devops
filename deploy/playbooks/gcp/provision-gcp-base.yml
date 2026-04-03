@@ -1,0 +1,96 @@
+---
+- name: Provision GCP Private Foundation (Networking)
+  hosts: localhost
+  gather_facts: false
+  collections:
+    - google.cloud
+  vars_files:
+    - "../inventory/gcp.yml"
+
+  tasks:
+    # ---------------------------------------------------------------------------
+    # 1. VPC & Subnet
+    # ---------------------------------------------------------------------------
+    - name: Ensure Private VPC exists
+      google.cloud.gcp_compute_network:
+        name: "{{ vpc_name }}"
+        auto_create_subnetworks: false
+        project: "{{ gcp_project_id }}"
+        auth_kind: "application"
+        state: present
+      register: network
+
+    - name: Ensure Private Subnet exists with Private Google Access
+      google.cloud.gcp_compute_subnetwork:
+        name: "{{ subnet_name }}"
+        region: "{{ gcp_region }}"
+        network: "{{ network }}"
+        ip_cidr_range: "{{ subnet_cidr }}"
+        private_ip_google_access: true # Essential for HIPAA / Direct Connect
+        project: "{{ gcp_project_id }}"
+        auth_kind: "application"
+        state: present
+      register: subnet
+
+    # ---------------------------------------------------------------------------
+    # 2. Private Service Networking (For Cloud SQL)
+    # ---------------------------------------------------------------------------
+    - name: Reserve Private IP Range for Google Managed Services
+      google.cloud.gcp_compute_global_address:
+        name: "cbioportal-private-ip-range"
+        purpose: "VPC_PEERING"
+        address_type: "INTERNAL"
+        prefix_length: 16
+        network: "{{ network }}"
+        project: "{{ gcp_project_id }}"
+        auth_kind: "application"
+        state: present
+
+    - name: Establish VPC Peering with Google Managed Services
+      ansible.builtin.shell: >
+        gcloud services vpc-peerings connect
+        --service=servicenetworking.googleapis.com
+        --ranges=cbioportal-private-ip-range
+        --network={{ vpc_name }}
+        --project={{ gcp_project_id }}
+        --billing-project={{ gcp_project_id }}
+      environment:
+        CLOUDSDK_CORE_PROJECT: "{{ gcp_project_id }}"
+      register: peering_result
+      failed_when: 
+        - peering_result.rc != 0
+        - "'ALREADY_EXISTS' not in peering_result.stderr"
+      changed_when: "'ALREADY_EXISTS' not in peering_result.stderr"
+
+    # ---------------------------------------------------------------------------
+    # 3. Serverless Bridge (For Cloud Run)
+    # ---------------------------------------------------------------------------
+    - name: Ensure VPC Access Connector exists
+      ansible.builtin.shell: >
+        gcloud compute networks vpc-access connectors create {{ vpc_access_connector_name }}
+        --region={{ gcp_region }}
+        --network={{ vpc_name }}
+        --range={{ vpc_access_connector_cidr }}
+        --project={{ gcp_project_id }}
+      register: vpc_connector_result
+      failed_when: 
+        - vpc_connector_result.rc != 0
+        - "'ALREADY_EXISTS' not in vpc_connector_result.stderr"
+      changed_when: "'ALREADY_EXISTS' not in vpc_connector_result.stderr"
+
+    # ---------------------------------------------------------------------------
+    # 4. Security (IAP Firewall Rule for SSH)
+    # ---------------------------------------------------------------------------
+    - name: Create Firewall Rule for IAP SSH (Private Access)
+      google.cloud.gcp_compute_firewall:
+        name: "allow-ssh-from-iap"
+        network: "{{ network }}"
+        allowed:
+          - ip_protocol: tcp
+            ports:
+              - "22"
+        source_ranges:
+          - "35.235.240.0/20" # Google IAP IP range
+        project: "{{ gcp_project_id }}"
+        auth_kind: "application"
+        state: present

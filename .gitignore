@@ -1,0 +1,28 @@
+# Credentials and local config
+.env
+config/application.properties
+
+# Data files (all fetched on demand — never committed)
+data/cgds.sql
+data/seed.sql.gz
+data/gene-panels/
+data/oncotree/
+
+# Study data (fetched separately)
+study/
+
+# Institutional files
+nginx/certs/
+config/keycloak/
+
+# Docker volume mount points
+volumes/
+
+# Local compose overrides
+compose.override.yml
+
+# GCP inventory (contains project-specific values)
+deploy/inventory/gcp/gcp.yml
+
+# External reference repos (cloned separately, not part of this project)
+external_refs/

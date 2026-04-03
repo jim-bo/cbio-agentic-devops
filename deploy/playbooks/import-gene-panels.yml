@@ -1,0 +1,111 @@
+---
+# Import gene panels into cBioPortal MySQL.
+#
+# Usage:
+#   ansible-playbook playbooks/import-gene-panels.yml
+#
+# Imports all .txt files from data/gene-panels/ into the MySQL database.
+# Gene panels must be imported BEFORE any study that references them.
+#
+# Variables:
+#   import_timeout  - seconds allowed per panel import (default: 300 = 5 min)
+#   sync_timeout    - seconds allowed for ClickHouse sync (default: 3600 = 1 h)
+
+- name: Import gene panels into cBioPortal
+  hosts: all
+  vars:
+    import_timeout: 300
+    sync_timeout: 3600
+    # Override gene_panels_dir to use panels from a different location,
+    # e.g. panels bundled within a study directory.
+    gene_panels_dir: "{{ compose_project_dir }}/data/gene-panels"
+    # Override gene_panels_pattern when pointing at a study directory that
+    # mixes panel files with other study files (e.g. data_gene_panel_*.txt).
+    gene_panels_pattern: "*.txt"
+  tasks:
+
+    # ------------------------------------------------------------------
+    # Pre-flight: find gene panel files
+    # ------------------------------------------------------------------
+    - name: Check gene-panels directory exists
+      ansible.builtin.stat:
+        path: "{{ gene_panels_dir }}"
+      register: panels_dir
+
+    - name: Fail if gene-panels directory is missing
+      ansible.builtin.fail:
+        msg: >
+          No gene-panels directory found at {{ gene_panels_dir }}.
+          Set gene_panels_dir or provision panels first (see deploy/playbooks/provision-data.yml).
+      when: not panels_dir.stat.exists
+
+    - name: Find gene panel files
+      ansible.builtin.find:
+        paths: "{{ gene_panels_dir }}"
+        patterns: "{{ gene_panels_pattern }}"
+      register: panel_files
+
+    - name: Fail if no gene panel files found
+      ansible.builtin.fail:
+        msg: "No .txt files found in {{ gene_panels_dir }}"
+      when: panel_files.files | length == 0
+
+    - name: Show panels to import
+      ansible.builtin.debug:
+        msg: "Found {{ panel_files.files | length }} gene panel(s): {{ panel_files.files | map(attribute='path') | map('basename') | list | join(', ') }}"
+
+    # ------------------------------------------------------------------
+    # Import each gene panel into MySQL
+    #
+    # The cbioportal container only mounts ./study by default, so we add
+    # an extra -v to mount the gene-panels directory.
+    #
+    # We invoke Java directly instead of using importGenePanel.pl because
+    # the Perl wrapper ignores the JAVA_OPTS env var — it hardcodes its
+    # own java command. Calling Java directly lets us inject -D system
+    # properties to override the ClickHouse datasource with MySQL.
+    # ------------------------------------------------------------------
+    - name: Import gene panel
+      ansible.builtin.shell: |
+        ENV={{ compose_project_dir }}/.env
+        DB_URL=$(awk -F= '/^DB_MYSQL_URL=/{print substr($0,index($0,"=")+1)}' "$ENV")
+        DB_USER=$(awk -F= '/^DB_MYSQL_USERNAME=/{print $2}' "$ENV")
+        DB_PASS=$(awk -F= '/^DB_MYSQL_PASSWORD=/{print $2}' "$ENV")
+
+        docker compose -f compose.yml run --rm \
+          -v {{ gene_panels_dir }}:/gene-panels:ro \
+          --env "DB_URL=${DB_URL}" \
+          --env "DB_USER=${DB_USER}" \
+          --env "DB_PASS=${DB_PASS}" \
+          cbioportal \
+          bash -c 'exec $JAVA_HOME/bin/java -Xmx1524M -Dspring.profiles.active=dbcp -Dspring.datasource.url="$DB_URL" -Dspring.datasource.username="$DB_USER" -Dspring.datasource.password="$DB_PASS" -Dspring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver -DPORTAL_HOME=/cbioportal-webapp -cp /core/core-1.0.16.jar:/cbioportal-webapp/lib/* org.mskcc.cbio.portal.scripts.ImportGenePanel --data /gene-panels/{{ item | basename }}'
+      args:
+        chdir: "{{ compose_project_dir }}"
+      loop: "{{ panel_files.files | map(attribute='path') | list }}"
+      loop_control:
+        label: "{{ item | basename }}"
+      when: "'matrix' not in (item | basename)"
+      async: "{{ import_timeout }}"
+      poll: 10
+
+    # ------------------------------------------------------------------
+    # Sync ClickHouse after import
+    # ------------------------------------------------------------------
+    - name: Sync ClickHouse after import
+      ansible.builtin.shell: >
+        docker exec cbioportal-clickhouse-importer-container
+        bash /workdir/sync-databases.sh
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ sync_timeout }}"
+      poll: 30
+
+    # ------------------------------------------------------------------
+    # Summary
+    # ------------------------------------------------------------------
+    - name: Import and sync complete
+      ansible.builtin.debug:
+        msg:
+          - "✓ Imported {{ panel_files.files | length }} gene panel(s)"
+          - "✓ ClickHouse sync triggered"
+          - "  Verify at: curl http://localhost:8080/api/gene-panels"

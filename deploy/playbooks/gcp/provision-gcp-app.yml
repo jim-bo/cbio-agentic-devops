@@ -1,0 +1,104 @@
+---
+# WIP: GCP app provisioning. Credentials should be migrated to Google Secret
+# Manager before production use. For now they are read from inventory vars.
+- name: Provision GCP cBioPortal App Resources
+  hosts: localhost
+  gather_facts: false
+  collections:
+    - google.cloud
+  vars_files:
+    - "../inventory/gcp.yml"
+    - "../group_vars/all.yml"
+  vars:
+    cloud_sql_ip: "{{ cloud_sql_private_ip | default('CLOUD_SQL_IP_NOT_SET') }}"
+    db_user: "{{ db_mysql_username | default('cbio_user') }}"
+    db_password: "{{ db_mysql_password | default('') }}"
+
+  tasks:
+    # ---------------------------------------------------------------------------
+    # 1. Database Layer (Cloud SQL - MySQL)
+    # ---------------------------------------------------------------------------
+    - name: Provision Private Cloud SQL Instance
+      google.cloud.gcp_sql_instance:
+        name: "{{ cloud_sql_instance_name }}"
+        region: "{{ gcp_region }}"
+        database_version: "{{ db_mysql_version }}"
+        settings:
+          tier: "{{ db_tier }}"
+          ip_configuration:
+            ipv4_enabled: false # No public IP
+            private_network: "projects/{{ gcp_project_id }}/global/networks/{{ vpc_name }}"
+        project: "{{ gcp_project_id }}"
+        auth_kind: "application"
+        state: present
+      register: sql_instance
+
+    - name: Ensure MySQL user exists with password
+      google.cloud.gcp_sql_user:
+        name: "{{ db_user }}"
+        host: "%"
+        password: "{{ db_password }}"
+        instance: "{{ sql_instance }}"
+        project: "{{ gcp_project_id }}"
+        auth_kind: "application"
+        state: present
+      no_log: true
+
+    - name: Force MySQL password update via gcloud
+      ansible.builtin.shell: >
+        gcloud sql users set-password {{ db_user }}
+        --host=% --instance={{ cloud_sql_instance_name }}
+        --password={{ db_password }}
+        --project={{ gcp_project_id }}
+      no_log: true
+
+    # ---------------------------------------------------------------------------
+    # 2. Storage Layer (Compute Engine for ClickHouse & Mongo)
+    # ---------------------------------------------------------------------------
+    - name: Provision Private Storage VM (Container-Optimized OS)
+      google.cloud.gcp_compute_instance:
+        name: "{{ storage_vm_name }}"
+        machine_type: "{{ storage_vm_machine_type }}"
+        zone: "{{ gcp_zone }}"
+        disks:
+          - auto_delete: true
+            boot: true
+            initialize_params:
+              source_image: "{{ storage_vm_image }}"
+        network_interfaces:
+          - subnetwork:
+              selfLink: "projects/{{ gcp_project_id }}/regions/{{ gcp_region }}/subnetworks/{{ subnet_name }}"
+            # No access_configs = No Public IP
+        metadata:
+          user-data: "{{ lookup('template', '../templates/gcp-storage-init.yml.j2') }}"
+        project: "{{ gcp_project_id }}"
+        auth_kind: "application"
+        state: present
+
+    # ---------------------------------------------------------------------------
+    # 3. App Layer (Cloud Run)
+    # ---------------------------------------------------------------------------
+    - name: Deploy cBioPortal to Cloud Run (Private Access)
+      ansible.builtin.shell: >
+        gcloud run deploy cbioportal-v2
+        --image={{ cbioportal_image }}
+        --clear-network
+        --vpc-connector={{ vpc_access_connector_name }}
+        --ingress=all
+        --region={{ gcp_region }}
+        --project={{ gcp_project_id }}
+        --memory=8Gi
+        --cpu=4
+        --timeout=3600
+        --cpu-boost
+        --port=8080
+        --no-cpu-throttling
+        --min-instances=1
+        --startup-probe="initialDelaySeconds=240,timeoutSeconds=10,periodSeconds=10,failureThreshold=20,tcpSocket.port=8080"
+        --command="java"
+        --args="-Xms4g,-Xmx6g,-cp,/cbioportal-webapp:/cbioportal-webapp/lib/*,org.cbioportal.PortalApplication,--authenticate=false"
+        --set-env-vars="SPRING_PROFILES_ACTIVE=web,spring_datasource_url=jdbc:mysql://{{ cloud_sql_ip }}:3306/cbioportal?useSSL=false,spring_datasource_username={{ db_user }},spring_datasource_password={{ db_password }},spring_datasource_driver_class_name=com.mysql.cj.jdbc.Driver,PORTAL_HOME=/cbioportal-webapp,SHOW_DEBUG_INFO=true,spring_jpa_hibernate_ddl_auto=none,server_forward_headers_strategy=NATIVE,spring_security_cors_allowed_origins=*,spring_mvc_dispatch_options_request=true"
+        --allow-unauthenticated
+      no_log: true
+      register: cloudrun_result
+      changed_when: true

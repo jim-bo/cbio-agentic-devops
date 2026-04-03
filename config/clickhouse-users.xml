@@ -1,0 +1,20 @@
+<clickhouse>
+    <profiles>
+        <default>
+            <!-- 4 GB max memory per query -->
+            <max_memory_usage>4000000000</max_memory_usage>
+            <!-- 8 GB max memory for all queries combined -->
+            <max_memory_usage_for_all_queries>8000000000</max_memory_usage_for_all_queries>
+            <!-- Allow spilling to disk when memory limit approached -->
+            <max_bytes_before_external_group_by>2000000000</max_bytes_before_external_group_by>
+            <max_bytes_before_external_sort>2000000000</max_bytes_before_external_sort>
+            <!-- Parallelism -->
+            <max_threads>8</max_threads>
+            <max_insert_threads>4</max_insert_threads>
+            <!-- Larger merge tree read buffers -->
+            <merge_tree_min_rows_for_concurrent_read>10000</merge_tree_min_rows_for_concurrent_read>
+            <!-- Background merges and mutations -->
+            <background_pool_size>8</background_pool_size>
+        </default>
+    </profiles>
+</clickhouse>

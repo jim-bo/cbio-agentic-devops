@@ -1,0 +1,26 @@
+---
+- name: Setup GCP Project APIs
+  hosts: localhost
+  gather_facts: false
+  collections:
+    - google.cloud
+  vars_files:
+    - "../inventory/gcp.yml"
+
+  tasks:
+    - name: Enable Required Google Cloud APIs
+      google.cloud.gcp_serviceusage_service:
+        project: "{{ gcp_project_id }}"
+        name: "{{ item }}"
+        auth_kind: "application"
+        state: present
+      loop:
+        - compute.googleapis.com
+        - sqladmin.googleapis.com
+        - run.googleapis.com
+        - vpcaccess.googleapis.com
+        - servicenetworking.googleapis.com
+        - iam.googleapis.com
+        - secretmanager.googleapis.com
+      async: 300
+      poll: 10

@@ -1,0 +1,35 @@
+---
+# WIP: Initialize Cloud SQL from local machine (uploads via IAP tunnel).
+- name: Initialize Private Cloud SQL with Seed Data (Local Runner)
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - "../inventory/gcp.yml"
+    - "../group_vars/all.yml"
+  vars:
+    cloud_sql_ip: "{{ cloud_sql_private_ip | default('CLOUD_SQL_IP_NOT_SET') }}"
+    db_user: "{{ db_mysql_username | default('cbio_user') }}"
+    db_password: "{{ db_mysql_password | default('') }}"
+
+  tasks:
+    # ---------------------------------------------------------------------------
+    # 1. Upload Seed Data to VM via IAP
+    # ---------------------------------------------------------------------------
+    - name: Upload CGDS and Seed SQL files to the VM
+      ansible.builtin.shell: >
+        gcloud compute scp /tmp/cgds.sql {{ storage_vm_name }}:/tmp/cgds.sql --zone={{ gcp_zone }} --tunnel-through-iap --project={{ gcp_project_id }} &&
+        gcloud compute scp /tmp/seed.sql.gz {{ storage_vm_name }}:/tmp/seed.sql.gz --zone={{ gcp_zone }} --tunnel-through-iap --project={{ gcp_project_id }}
+      changed_when: true
+
+    # ---------------------------------------------------------------------------
+    # 2. Load into Private Cloud SQL via Docker
+    # ---------------------------------------------------------------------------
+    - name: Load Seed Data into Private Cloud SQL
+      ansible.builtin.shell: >
+        gcloud compute ssh {{ storage_vm_name }} --zone={{ gcp_zone }} --tunnel-through-iap --project={{ gcp_project_id }} --command="
+          docker run --rm -v /tmp:/tmp mysql:8.0 bash -c 'mysql -h {{ cloud_sql_ip }} -u {{ db_user }} -p{{ db_password }} cbioportal < /tmp/cgds.sql' &&
+          docker run --rm -v /tmp:/tmp mysql:8.0 bash -c 'zcat /tmp/seed.sql.gz | mysql -h {{ cloud_sql_ip }} -u {{ db_user }} -p{{ db_password }} cbioportal'
+        "
+      no_log: true
+      register: init_result
+      changed_when: true

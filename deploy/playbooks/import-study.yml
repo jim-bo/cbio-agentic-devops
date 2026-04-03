@@ -1,0 +1,129 @@
+---
+# Import a study into cBioPortal and sync ClickHouse.
+#
+# Usage:
+#   ansible-playbook playbooks/import-study.yml -e study_name=msk_chord_2024
+#
+# The study folder must exist in study_source_dir (pre-downloaded studies).
+# It is copied into compose_project_dir/study/ if not already there.
+#
+# Variables:
+#   study_name        - (required) folder name, e.g. msk_chord_2024
+#   study_source_dir  - directory containing pre-downloaded study folders
+#   import_timeout    - seconds allowed for metaImport.py (default: 3600 = 1 h)
+#   sync_timeout      - seconds allowed for ClickHouse sync (default: 3600 = 1 h)
+
+- name: Import a study into cBioPortal
+  hosts: all
+  vars:
+    study_name: ""
+    study_source_dir: ""
+    import_timeout: 10800
+    sync_timeout: 3600
+    compose_project_dir: "{{ project_root | default(playbook_dir + '/../../') }}"
+  tasks:
+
+    # ------------------------------------------------------------------
+    # Pre-flight validation
+    # ------------------------------------------------------------------
+    - name: Validate study_name is provided
+      ansible.builtin.fail:
+        msg: "study_name is required. Pass it with: -e study_name=<name>"
+      when: study_name == ""
+
+    - name: Check if study is already in compose study directory
+      ansible.builtin.stat:
+        path: "{{ compose_project_dir }}/study/{{ study_name }}"
+      register: study_dir_stat
+
+    # ------------------------------------------------------------------
+    # Copy from study_source_dir if not already present
+    # ------------------------------------------------------------------
+    - name: Validate study_source_dir is set (needed to copy study)
+      ansible.builtin.fail:
+        msg: >
+          Study '{{ study_name }}' not found in {{ compose_project_dir }}/study/.
+          Set study_source_dir to your pre-downloaded studies directory:
+            -e study_source_dir=/path/to/downloads
+      when:
+        - not study_dir_stat.stat.exists
+        - study_source_dir == ""
+
+    - name: Check study exists in study_source_dir
+      ansible.builtin.stat:
+        path: "{{ study_source_dir }}/{{ study_name }}"
+      register: source_study_stat
+      when:
+        - not study_dir_stat.stat.exists
+        - study_source_dir != ""
+
+    - name: Fail if study not found in study_source_dir
+      ansible.builtin.fail:
+        msg: "Study '{{ study_name }}' not found in {{ study_source_dir }}/"
+      when:
+        - not study_dir_stat.stat.exists
+        - study_source_dir != ""
+        - not source_study_stat.stat.exists
+
+    - name: Copy study from study_source_dir
+      ansible.builtin.shell: >
+        cp -r "{{ study_source_dir }}/{{ study_name }}"
+        "{{ compose_project_dir }}/study/{{ study_name }}"
+      when:
+        - not study_dir_stat.stat.exists
+        - study_source_dir != ""
+        - source_study_stat.stat.exists
+
+    # ------------------------------------------------------------------
+    # Import study into MySQL via metaImport.py
+    #
+    # JAVA_OPTS injects JVM -D system properties that override the
+    # ClickHouse settings in application.properties (which is mounted
+    # for the web app). The import tools need MySQL, not ClickHouse.
+    # JVM system properties take precedence over Spring property files.
+    # ------------------------------------------------------------------
+    - name: Import study via metaImport.py
+      ansible.builtin.shell: |
+        # Parse MySQL vars from .env using awk (handles & in URL without shell expansion issues).
+        # source .env would treat & as a background operator, leaving DB_MYSQL_URL empty.
+        ENV={{ compose_project_dir }}/.env
+        DB_URL=$(awk -F= '/^DB_MYSQL_URL=/{print substr($0,index($0,"=")+1)}' "$ENV")
+        DB_USER=$(awk -F= '/^DB_MYSQL_USERNAME=/{print $2}' "$ENV")
+        DB_PASS=$(awk -F= '/^DB_MYSQL_PASSWORD=/{print $2}' "$ENV")
+
+        # JAVA_OPTS overrides spring.datasource.* with MySQL values so the Java import
+        # tools (run by metaImport.py) write to MySQL rather than ClickHouse.
+        # JVM system properties (-D) take precedence over application.properties.
+        # Must be a single line — newlines in JAVA_OPTS break jvm_args.split(' ') in the importer.
+        JAVA_OPTS="-Dspring.datasource.url=${DB_URL} -Dspring.datasource.username=${DB_USER} -Dspring.datasource.password=${DB_PASS} -Dspring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver"
+
+        docker compose -f compose.yml run --rm \
+          --env "JAVA_OPTS=${JAVA_OPTS}" \
+          cbioportal \
+          metaImport.py -u http://cbioportal:8080 -s /study/{{ study_name }}/ -o
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ import_timeout }}"
+      poll: 15
+
+    # ------------------------------------------------------------------
+    # Sync ClickHouse after import
+    # ------------------------------------------------------------------
+    - name: Sync ClickHouse after import
+      ansible.builtin.shell: >
+        docker exec cbioportal-clickhouse-importer-container
+        bash /workdir/sync-databases.sh
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ sync_timeout }}"
+      poll: 30
+
+    # ------------------------------------------------------------------
+    # Summary
+    # ------------------------------------------------------------------
+    - name: Import and sync complete
+      ansible.builtin.debug:
+        msg:
+          - "Study imported: {{ study_name }}"
+          - "ClickHouse sync triggered"
+          - "Verify at: curl http://localhost:8080/api/studies"

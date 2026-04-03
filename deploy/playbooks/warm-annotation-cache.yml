@@ -1,0 +1,141 @@
+---
+# Warm the Genome Nexus annotation cache for a study.
+#
+# Pre-annotates all mutations via the gn-annotation-pipeline so that
+# Genome Nexus / VEP results are cached in MongoDB before users hit
+# the cBioPortal frontend. This avoids slow page loads for uncached
+# variants when VEP runs under Rosetta (x86 emulation on ARM).
+#
+# Resumable: re-running is safe — already-cached variants return
+# instantly from MongoDB, so only new variants hit VEP.
+#
+# Usage:
+#   ansible-playbook playbooks/warm-annotation-cache.yml -e study_name=gist_msk_2022
+#
+#   # Warm cache for ALL studies in study/:
+#   ansible-playbook playbooks/warm-annotation-cache.yml -e study_name=_all
+#
+# Variables:
+#   study_name      - (required) folder name under study/, or "_all" for all studies
+#   warm_timeout    - seconds allowed for annotation pipeline (default: 86400 = 24 h)
+#   mutation_file   - mutation data filename to look for (default: data_mutations.txt)
+
+- name: Warm Genome Nexus annotation cache
+  hosts: all
+  vars:
+    study_name: ""
+    warm_timeout: 86400
+    mutation_file: data_mutations.txt
+    gn_url: "http://genome-nexus:8888"
+    # Batch size for POST requests to Genome Nexus. Lower values avoid
+    # VEP timeouts when running under Rosetta (x86 on ARM). Default 10
+    # matches the annotation pipeline's built-in default.
+    batch_size: 10
+    compose_project_dir: "{{ project_root | default(playbook_dir + '/../../') }}"
+  tasks:
+
+    # ------------------------------------------------------------------
+    # Pre-flight validation
+    # ------------------------------------------------------------------
+    - name: Validate study_name is provided
+      ansible.builtin.fail:
+        msg: "study_name is required. Pass it with: -e study_name=<name> (or -e study_name=_all)"
+      when: study_name == ""
+
+    # ------------------------------------------------------------------
+    # Resolve mutation file list
+    # ------------------------------------------------------------------
+    - name: Find all mutation files (study_name=_all)
+      ansible.builtin.find:
+        paths: "{{ compose_project_dir }}/study"
+        patterns: "{{ mutation_file }}"
+        recurse: true
+        depth: 2
+        file_type: file
+      register: all_mutation_files
+      when: study_name == "_all"
+
+    - name: Set mutation file list (all studies)
+      ansible.builtin.set_fact:
+        mutation_files: "{{ all_mutation_files.files | map(attribute='path') | list }}"
+      when: study_name == "_all"
+
+    - name: Check mutation file exists (single study)
+      ansible.builtin.stat:
+        path: "{{ compose_project_dir }}/study/{{ study_name }}/{{ mutation_file }}"
+      register: single_mutation_file
+      when: study_name != "_all"
+
+    - name: Fail if mutation file not found
+      ansible.builtin.fail:
+        msg: "{{ mutation_file }} not found in study/{{ study_name }}/"
+      when:
+        - study_name != "_all"
+        - not single_mutation_file.stat.exists
+
+    - name: Set mutation file list (single study)
+      ansible.builtin.set_fact:
+        mutation_files:
+          - "{{ compose_project_dir }}/study/{{ study_name }}/{{ mutation_file }}"
+      when: study_name != "_all"
+
+    - name: Fail if no mutation files found
+      ansible.builtin.fail:
+        msg: "No {{ mutation_file }} files found in study/"
+      when: mutation_files | length == 0
+
+    # ------------------------------------------------------------------
+    # Show plan
+    # ------------------------------------------------------------------
+    - name: Show files to process
+      ansible.builtin.debug:
+        msg: "Will warm cache for {{ mutation_files | length }} study/studies: {{ mutation_files | map('dirname') | map('basename') | list | join(', ') }}"
+
+    # ------------------------------------------------------------------
+    # Pre-flight: check Genome Nexus is reachable
+    # ------------------------------------------------------------------
+    - name: Check Genome Nexus is running
+      ansible.builtin.shell: >
+        docker exec genome-nexus
+        curl -sf http://localhost:8888/api/info
+      args:
+        chdir: "{{ compose_project_dir }}"
+      register: gn_check
+      failed_when: gn_check.rc != 0
+      changed_when: false
+
+    # ------------------------------------------------------------------
+    # Run annotation pipeline
+    #
+    # Uses docker run (not docker compose run) since the annotation
+    # pipeline is not defined in any compose file. Connects to cbio-net
+    # to reach genome-nexus by hostname.
+    # ------------------------------------------------------------------
+    - name: Warm annotation cache
+      ansible.builtin.shell: |
+        docker run --rm --network cbio-net \
+          -v "{{ item | dirname }}:/input:ro" \
+          genomenexus/gn-annotation-pipeline:master \
+          java -Dgenomenexus.base={{ gn_url }} \
+            -jar /genome-nexus-annotation-pipeline/annotationPipeline/target/annotationPipeline.jar \
+            annotate \
+            --filename "/input/{{ item | basename }}" \
+            --output-filename /dev/null \
+            --isoform-override mskcc \
+            --post-interval-size {{ batch_size }}
+      args:
+        chdir: "{{ compose_project_dir }}"
+      loop: "{{ mutation_files }}"
+      loop_control:
+        label: "{{ item | dirname | basename }}"
+      async: "{{ warm_timeout }}"
+      poll: 30
+
+    # ------------------------------------------------------------------
+    # Summary
+    # ------------------------------------------------------------------
+    - name: Cache warming complete
+      ansible.builtin.debug:
+        msg:
+          - "Warmed annotation cache for {{ mutation_files | length }} study/studies"
+          - "Cached variants are now served instantly from MongoDB"

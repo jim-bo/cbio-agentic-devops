@@ -1,0 +1,14 @@
+---
+# Manually trigger MySQL-to-ClickHouse data sync.
+# Usage: ansible-playbook playbooks/sync-clickhouse.yml
+- name: Sync MySQL data to ClickHouse
+  hosts: all
+  tasks:
+    - name: Run ClickHouse sync
+      ansible.builtin.shell: >
+        {{ compose_cmd }} exec -T {{ clickhouse_importer_service }}
+        bash /workdir/sync-databases.sh
+      args:
+        chdir: "{{ compose_project_dir }}"
+      async: "{{ command_timeout }}"
+      poll: 5
